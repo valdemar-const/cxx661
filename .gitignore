@@ -1,0 +1,22 @@
+# craft-anything run state (transient, regenerated on every run)
+/build-activity.log
+/feed.json
+/usage.json
+/inbox/
+/checks/
+/capture/
+
+# cany investigation locks
+*.lock
+update.lock
+
+# editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Build output (app/.gitignore covers the app tree in detail)
+**/out/
+**/target/
+**/build-*/

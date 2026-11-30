@@ -1,0 +1,16 @@
+{
+  "id": "unk_65426285b60844d9",
+  "revision": 2,
+  "question": "What exactly do the original j661 server, client and editor show and do (layout, panels, menus, config keys)?",
+  "severity": "high",
+  "domain": "features",
+  "status": "open",
+  "probes": [
+    "Pictures of the three original windows taken by the person (the original must not be run by the builder)",
+    "The person describes the main panels/menus they use",
+    "Public docs/screenshots of the ARINC 661 toolkit (public knowledge, not the target folder)"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Still open (clean room, no reference pictures). Built from the public ARINC 661 standard and the three launch shims (class names arinc661.server.swing.SwingServerWrapper, arinc661.client.ClientWrapper, arinc661.appli.ARINC661App; default config config/arincWindowClient1.properties): server = CDS simulator with widget tree, parameters and log; client = UA test tool sending layer commands and widget parameters, logging events; editor = Definition File editor with tree, property grid and XML preview. Wire details (command ids, parameter ids, header layout) and exact widget parameter names are the builder's best knowledge of the standard, not verified against the original."
+}

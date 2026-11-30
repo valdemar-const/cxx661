@@ -1,0 +1,16 @@
+{
+  "id": "unk_0b4d5f1950c6b509",
+  "revision": 2,
+  "question": "How to get GTK3 development headers for building wxWidgets 3.3.4 on this machine (only GTK2 -devel and GTK3 runtime are installed; sudo needs a password).",
+  "severity": "critical",
+  "domain": "build",
+  "status": "resolved",
+  "probes": [
+    "apt-get download libgtk+3-devel + deps and extract into a local prefix",
+    "Person installs libgtk+3-devel",
+    "Check whether wx 3.3.4 can build against another installed toolkit (Qt5 -devel is present)"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Resolved without root: the ALT p11 RPMs libgtk+3-devel, libcairo-gobject-devel, at-spi2-atk-devel, at-spi2-core-devel and libepoxy-devel were downloaded from the mirror and unpacked into app/.local-sdk/gtk3; bootstrap.cmake points pkg-config and the linker at it only when the system lacks gtk+-3.0. wxWidgets 3.3.4 then configured and compiled with gcc-15.1.0 (1600 build steps, no errors). With libgtk+3-devel installed on the system the local SDK is not used."
+}

@@ -1,0 +1,46 @@
+// j661-client: test User Application. Sends layer commands and widget
+// parameters to the CDS over TCP or UDP and logs the events it receives.
+#include <cstdio>
+#include <wx/frame.h>
+
+#include "arinc661/core/config.h"
+#include "arinc661/core/logging.h"
+#include "arinc661/wx/app_support.h"
+#include "arinc661/wx/frames.h"
+
+namespace {
+
+using namespace arinc661;
+using arinc661::wxui::ClientFrame;
+using arinc661::wxui::StartupOptions;
+using arinc661::wxui::ToolkitApp;
+
+wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& configPath)
+{
+    ConfigResult result;
+    std::optional<ClientConfig> config = config::loadClient(configPath, result);
+    if (!config.has_value()) {
+        for (const auto& error : result.errors) {
+            std::fprintf(stderr, "j661-client: %s\n", error.c_str());
+        }
+        config = config::defaultClient();
+    }
+    auto* frame = new ClientFrame(*config, configPath, startup);
+    if (!frame->create()) {
+        delete frame;
+        return nullptr;
+    }
+    for (const auto& error : result.errors) log::get(log::client)->error("{}", error);
+    return frame;
+}
+
+class ClientApp final : public ToolkitApp {
+public:
+    ClientApp() : ToolkitApp("j661-client", "config/client.toml", [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
+    {
+    }
+};
+
+} // namespace
+
+wxIMPLEMENT_APP(ClientApp);

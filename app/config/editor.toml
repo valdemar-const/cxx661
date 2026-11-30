@@ -1,0 +1,3 @@
+# ARINC 661 Editor configuration.
+title = "ARINC 661 Editor"
+recentFiles = ["../examples/arincWindowClient1.xml"]

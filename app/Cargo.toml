@@ -1,0 +1,21 @@
+# Craft Anything bridge for the C++ toolkit.
+#
+# The toolkit itself is a CMake monorepo (see CMakeLists.txt and README.md);
+# Craft Anything only recognises Cargo projects for its automatic build and
+# screenshot checks, so this crate does two things:
+#   * build.rs runs the CMake build (gcc-15 when J661_GCC_ROOT is set or the
+#     toolchain is found in ~/toolchains),
+#   * the binary starts the real program (j661-server) and passes every
+#     argument through, including --screenshot.
+[package]
+name = "j661"
+version = "0.1.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "j661"
+path = "src/main.rs"
+
+[dependencies]

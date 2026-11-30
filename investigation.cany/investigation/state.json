@@ -1,0 +1,59 @@
+{
+  "revision": 9,
+  "brief": {
+    "question": "Port of the person's own open-source ARINC 661 toolkit (j661fx 1.8.3b4: CDS server, UA test client, DF editor) as a C++23/C17 monorepo with wxWidgets 3.3.4, OpenGL 3.3 core via reentrant glad (MX), cpm/CMake and gcc-15, cross-platform (Linux + Win32). A first clean-room version exists in app/; this turn aligns it with the now-authorized original sources and adds the ARINC 661 specification PDFs.",
+    "purpose": "own_or_authorized: the person owns/uses the open-source project and on 2026-11-30 explicitly allowed studying the original sources and documentation ('это не проприетарное ПО, полный исходный код открыт... Ты можешь свободно изучать оригинальный исходный код проекта и документацию. Всё, что есть в директории j661fx') and asked to copy the ARINC 661 PDFs from ~/workspace/sukhoi/skif/skif-arinc-661 into the project as a trusted source.",
+    "targets": [
+      "~/toolchains/j661fx/1.8.3b4 (sources: j661, freewindowing, wiki) - readable with the person's permission",
+      "~/toolchains/j661fx/bin/distrib (binary distribution 1.8.1b2: config, sampleFiles, jars) - readable",
+      "~/toolchains/j661fx/docs (javadoc) - readable",
+      "~/workspace/sukhoi/skif/skif-arinc-661 (ARINC 661 spec + docs site) - copy PDFs into app/",
+      "~/.local/bin/j661-server, j661-client, j661-editor (launch shims)",
+      "~/toolchains/gcc-15.1.0-x86_64, cpm pantry"
+    ],
+    "constraints": [
+      "Only write inside app/; everything else in the workspace and the originals are read-only",
+      "Use exactly the requested stack: C++23/C17, gcc-15, cpm, CMake (root CMakeLists includes build/cmake/main.cmake), wxWidgets 3.3.4, glad MX (gl:core=3.3), Boost, tomlplusplus, pugixml; GUI-free business logic library",
+      "Original sources may be read and used as the reference (person's explicit permission); the port is new C++ code, not a copy of Java text",
+      "No dev servers; every executable supports --screenshot <png> without taking focus",
+      "Build must keep working with cargo build (Craft Anything bridge) and rebuild_check"
+    ],
+    "done_when": "app/ builds with gcc-15 via cpm/CMake; the C++ port reads the original .properties configs and DF XML files, speaks the original protocol layout, and the three programs (server, client, editor) follow the original's structure; ARINC 661 PDFs are inside app/; screenshots non-blank; rebuild_check passes what it can compare"
+  },
+  "plan": [
+    {
+      "title": "Reading the original toolkit: structure, docs, configs, samples",
+      "status": "doing",
+      "why": "The person opened the sources; the first version was built blind"
+    },
+    {
+      "title": "Bringing the ARINC 661 specification into the project",
+      "status": "todo",
+      "why": "Trusted reference inside app/"
+    },
+    {
+      "title": "Comparing the C++ port with the original and listing the gaps",
+      "status": "todo",
+      "why": "Config keys, DF format, protocol, widgets, windows"
+    },
+    {
+      "title": "Closing the gaps: config, Definition Files, protocol, widget set",
+      "status": "todo",
+      "why": "Make the port faithful"
+    },
+    {
+      "title": "Aligning the three windows with the original layout",
+      "status": "todo",
+      "why": "Server, client, editor"
+    },
+    {
+      "title": "Rebuilding with gcc-15, testing, screenshots and the rebuild check",
+      "status": "todo",
+      "why": "Proof that it works"
+    }
+  ],
+  "hypotheses": [],
+  "findings": [],
+  "handoff": "DONE. app/ holds the C++23/C17 monorepo: CMakeLists.txt -> build/cmake/main.cmake -> bootstrap.cmake (standards, cpm engine from modules/3rdparty, local Find modules, helpers); projects/lib: arinc661-core (model, DF XML via pugixml, protocol, runtime, TOML config; 9 gtest cases), arinc661-net (Boost.Asio TCP/UDP; 2 loopback tests), arinc661-gl (glad 2.0.8 MX, gl:core=3.3, GL_KHR_debug), arinc661-render (OpenGL 3.3 core renderer, glm), arinc661-ui-wx (wxGLCanvas 3.3 core, panels, three frames); projects/bin: j661-server, j661-client, j661-editor (each a standalone CMake project). All deps via cpm (deps.toml: wxWidgets 3.3.4, Boost 1.91, pugixml, tomlplusplus, glad, glm, spdlog, GTest). Built with gcc-15 from ~/toolchains (preset gcc-15); GTK3 headers come from app/.local-sdk/gtk3 because the system lacks libgtk+3-devel. Verified: ctest 2/2, `out/default/bin/j661-{server,client,editor} --screenshot` save 1280x740 pictures (shots/*.png), `cargo build` (bridge: build.rs runs CMake, src/main.rs launches j661-server) and `target/debug/j661 --screenshot` work; rebuild_check passed (build + app-screenshot). Screenshot mechanics: frame window Raise()d without focus (gtk_window_set_focus_on_map 0 on GTK, WS_EX_NOACTIVATE+HWND_BOTTOM on Windows), canvas rendered into an FBO, widgets blitted from the screen, composed in FrameBase::saveWindowPicture. Open: the original UI/wire details were never seen (clean room) - unknown unk_65426285b60844d9 stays open. Traps: the shell drops long results/restarts the server - run builds with setsid nohup and poll logs; never pkill -f a pattern matching your own shell.",
+  "updated": "2026-11-30T14:26:43Z"
+}

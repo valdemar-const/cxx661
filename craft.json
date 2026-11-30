@@ -1,0 +1,21 @@
+{
+  "version": 5,
+  "name": "Портируй ~/toolchains/j661fx на современный C/C++",
+  "request": "Портируй ~/toolchains/j661fx на современный C/C++ стек (с++23, c17) используй gcc-15 там же в toolchains директории. Для управлением зависимостями используй утилиту `cpm init`, `cpm --help`, и т.д.\n\nВ качестве Desktop GUI используй wxWidgets v3.3.4. Отдели библиотеку бизнес логики от интерфейса.\nДля рисования используй OpenGL v3.3 Core profile через glad, сгенерируй реентерабельную версию, где указатели на функции не глобальные, а в структуре объявлены.\n\nПиши кроссплатформенный код, которые можно собарть под win32 а не только под linux.\nНе пиши велосипедов, активнее подключай через cpm и используй 3rdparties, например boost, tomlplusplus, pugixml и т.д. Если есть готовое решение с разрешительное лицензией применяй его.\n\nпосле `cpm init`, подпроекты размещай в `project/bin` для исполняемых файлов и в `projects/lib` для библиотек. Корневой CMakeLists.txt пусть после объявления toplevel project директивы включает `build/cmake/main.cmake` которые уже подключает остальную логику сборки. Каждый подпроект монорепозитория в bin/lib директориях это самостоятельный проект CMake, зависимости они подключают через обычный find_package(PackageName ...), поиск которых переопределяется выше логикой cpm и локальными FindPackage.\nШимы обертки запуска j661 можено найти в `~/.local/bin/j661-*`",
+  "target": {
+    "kind": "none"
+  },
+  "stack": "Rust + egui (eframe)",
+  "status": "building",
+  "note": "Building the first version…",
+  "created_ms": 1796039134189,
+  "updated_ms": 1796049107987,
+  "checks": [],
+  "agent_session": null,
+  "agent_session_by": "opencode",
+  "capture_deep": false,
+  "allowed_actions": [],
+  "last_reply": "",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false
+}

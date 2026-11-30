@@ -1,0 +1,76 @@
+# cpm project manifest. Layers: global pantry ($CPM_HOME/deps.toml) is the base,
+# this file overlays it (more local wins). After editing (from project root): cpm generate
+project      = "j661"
+network_when = "CPM_FETCH"            # configure-time predicate gating git/tar tiers
+# patch_prefix = "${PROJECT_SOURCE_DIR}/build/patches"   # where <archive-base>/<name>.patch files live
+# To override the patch tool (e.g. on Windows), in configure.cmake:
+#   set(CPM_PATCH_COMMAND "${Python3_EXECUTABLE} -m patch -p1" CACHE STRING "" FORCE)
+
+# Dependency set of the j661 monorepo. Subprojects consume them with plain
+# `find_package(<Name> ...)`: the Find<Name>.cmake files generated next to this
+# file route the call to cpm (local archive from $CPM_PRELOAD, git tag, tarball).
+
+[dep.wxwidgets]
+package = "wxwidgets"          # -> find_package(wxWidgets): targets wx::core wx::base wx::gl ...
+version = "3.3.4"
+options = [
+    "wxBUILD_SHARED=OFF",
+    "wxBUILD_MONOLITHIC=OFF",
+    "wxBUILD_TESTS=OFF",
+    "wxBUILD_SAMPLES=OFF",
+    "wxBUILD_DEMOS=OFF",
+    "wxBUILD_BENCHMARKS=OFF",
+    "wxBUILD_INSTALL=OFF",
+    "wxUSE_OPENGL=ON",
+    "wxUSE_GLCANVAS=ON",
+    "wxUSE_STC=OFF",
+    "wxUSE_WEBVIEW=OFF",
+    "wxUSE_MEDIACTRL=OFF",
+]
+
+[dep.Boost]
+package = "Boost"              # -> find_package(Boost 1.91 COMPONENTS asio): target Boost::asio
+version = "1.91.0"
+options = [
+    "BOOST_INCLUDE_LIBRARIES=asio",
+    "BUILD_SHARED_LIBS=OFF",
+]
+
+[dep.pugixml]
+package = "pugixml"            # -> find_package(pugixml): target pugixml::pugixml
+version = "1.16.0"
+options = ["PUGIXML_INSTALL=OFF", "BUILD_SHARED_LIBS=OFF"]
+
+[dep.tomlplusplus]
+package = "tomlplusplus"       # -> find_package(tomlplusplus): target tomlplusplus::tomlplusplus
+version = "3.4.0"
+options = ["tomlplusplus_BUILD_EXAMPLES=OFF", "tomlplusplus_BUILD_FUZZER=OFF", "tomlplusplus_INSTALL=OFF"]
+
+[dep.glad]
+package = "glad"               # -> find_package(glad): function glad_add_library(...)
+version = "2.0.8"
+source_subdir = "cmake"
+
+[dep.glm]
+package = "glm"                # -> find_package(glm): target glm::glm
+version = "1.0.2"
+options = ["GLM_BUILD_TESTS=OFF", "GLM_BUILD_INSTALL=OFF"]
+
+[dep.spdlog]
+package = "spdlog"             # -> find_package(spdlog): target spdlog::spdlog
+version = "1.17.0"
+options = [
+    "SPDLOG_BUILD_EXAMPLE=OFF",
+    "SPDLOG_BUILD_EXAMPLE_HO=OFF",
+    "SPDLOG_BUILD_TESTS=OFF",
+    "SPDLOG_BUILD_TESTS_HO=OFF",
+    "SPDLOG_BUILD_BENCH=OFF",
+    "SPDLOG_BUILD_WARNINGS=OFF",
+    "SPDLOG_INSTALL=OFF",
+    "SPDLOG_TIDY=OFF",
+]
+
+[dep.GTest]
+package = "GTest"              # -> find_package(GTest): targets GTest::gtest GTest::gtest_main
+version = "1.18.0"
+options = ["BUILD_GMOCK=OFF", "INSTALL_GTEST=OFF"]

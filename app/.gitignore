@@ -1,0 +1,7 @@
+# build output
+/out/
+/target/
+# local GTK3 development files (see README), machine specific
+/.local-sdk/
+# screenshots taken by hand
+/shots/*.png

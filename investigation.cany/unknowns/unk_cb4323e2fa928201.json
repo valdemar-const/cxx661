@@ -1,0 +1,15 @@
+{
+  "id": "unk_cb4323e2fa928201",
+  "revision": 2,
+  "question": "Does Craft Anything recognise a CMake project in app/, or only Cargo/package.json etc.?",
+  "severity": "medium",
+  "domain": "harness",
+  "status": "resolved",
+  "probes": [
+    "Create app/CMakeLists.txt and run rebuild_check",
+    "Read the build-activity log after a check"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Craft Anything does not recognise app/CMakeLists.txt: rebuild_check twice answered 'No project to build found in app/ yet' with a CMakeLists.txt present. The person asked to decide myself, so a thin Cargo launcher is added in app/ (Cargo.toml + build.rs + src/main.rs): cargo build runs the CMake build with gcc-15 and the binary starts the real j661-server, passing --screenshot through. The C++ project itself stays pure CMake/cpm."
+}

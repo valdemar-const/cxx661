@@ -1,0 +1,14 @@
+{
+  "id": "unk_8ff2f17d70390e64",
+  "revision": 2,
+  "question": "Did the person mean projects/bin + projects/lib (the request says `project/bin` and `projects/lib`)?",
+  "severity": "low",
+  "domain": "layout",
+  "status": "resolved",
+  "probes": [
+    "Ask the person"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Interpreted as projects/bin and projects/lib (the plural form is used for lib, and a folder holding several subprojects is naturally plural); stated in the final summary so the person can ask for a rename."
+}

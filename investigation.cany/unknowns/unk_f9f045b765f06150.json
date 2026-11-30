@@ -1,0 +1,15 @@
+{
+  "id": "unk_f9f045b765f06150",
+  "revision": 2,
+  "question": "Which keys does the original .properties configuration contain (ports, DF list, window sizes)?",
+  "severity": "medium",
+  "domain": "config",
+  "status": "resolved",
+  "probes": [
+    "Person shares one config file (copied out of the original folder)",
+    "Public docs of the toolkit"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Not looked at (clean room). Instead a TOML schema was designed and documented: [network] protocol/host/port/outputPort/bigEndian, [files] definitions/symbols/pictures/picturesDir, [display] width/height/background/refreshRate, [[layer]] placements, [[font]] and palette. Sample files ship in app/config. The exact keys of the original .properties files remain unknown to this build and are not read."
+}
