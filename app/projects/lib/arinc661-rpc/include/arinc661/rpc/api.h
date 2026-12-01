@@ -3,7 +3,8 @@
 // by name (widget.add ...). The dispatcher runs on the server thread; each
 // command is executed on the main thread through MainThreadQueue and the
 // answer is sent after it ran. Every answer is a CommandResult as JSON
-// ({ok, data, message, next} or {ok: false, code, message, hint, suggest, next}).
+// ({ok, data, message, warnings?, next} or {ok: false, code, message, hint,
+// suggest?, next}); a busy main thread answers code TIMEOUT the same way.
 #pragma once
 
 #include <chrono>
@@ -37,7 +38,7 @@ public:
     /// The names of the methods (the registry commands and eval_script).
     [[nodiscard]] std::vector<std::string> methods() const;
 
-    /// Answers one request; throws CallError when the main thread did not answer.
+    /// Answers one request; a main thread that did not answer in time answers code TIMEOUT.
     Value operator()(const Request& request) const;
 
 private:

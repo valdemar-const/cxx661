@@ -106,7 +106,7 @@ ConsolePanel::ConsolePanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
     auto* clear = new wxButton(this, wxID_ANY, "Clear log");
     clear->SetToolTip("Remove the lines of the log");
     bar->Add(clear, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 12);
-    auto* hint = new wxStaticText(this, wxID_ANY, "Lua 5.4: widget.add{layer=1, type=\"A661_PANEL\"}, help(), describe(\"A661_PUSH_BUTTON\")");
+    auto* hint = new wxStaticText(this, wxID_ANY, "Lua 5.4: widget.add{type=\"A661_PANEL\"}, help(\"api\"), describe(\"A661_PUSH_BUTTON\")");
     hint->SetFont(theme::smallFont());
     hint->SetForegroundColour(theme::muted());
     bar->Add(hint, 1, wxALIGN_CENTER_VERTICAL);
@@ -192,10 +192,21 @@ void ConsolePanel::appendResult(const script::ScriptResult& result)
         else prefix = "  . ";
         appendLine((prefix + wxString::FromUTF8(text)).ToStdString(), errorLine);
     }
+    for (const editor::Warning& w : result.warnings) {
+        std::string text = "warning " + w.param + ": " + w.message;
+        if (!w.correct.empty()) text += " (right: " + w.correct + ")";
+        if (!w.suggest.empty()) text += " (did you mean: " + editor::joinNames(w.suggest) + ")";
+        appendLine(text, true);
+    }
     if (!result.ok) {
         std::string text = "failed: " + result.error;
         if (!result.errorHint.empty()) text += "\n  hint: " + result.errorHint;
         if (!result.errorSuggests.empty()) text += "\n  did you mean: " + editor::joinNames(result.errorSuggests);
+        if (result.rolledBack) {
+            text += "\n  changes of the run were rolled back (" + editor::joinNames(result.undone) + "); the history is whole";
+        } else if (!result.kept.empty()) {
+            text += "\n  changes of the run kept (history entry " + std::to_string(result.historyEntry) + "): undo() takes them back";
+        }
         appendLine(text, true);
     } else if (result.historyEntry >= 0) {
         appendLine("history entry " + std::to_string(result.historyEntry) + " (undo() takes it back)");

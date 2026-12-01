@@ -194,8 +194,8 @@ void RendererImpl::applyClip(const ClipRect& clip)
         g.Scissor(viewport.x, viewport.canvasHeight - (viewport.y + viewport.height), viewport.width, viewport.height);
         return;
     }
-    const int x = viewport.x + static_cast<int>(clip.x / unitsPerPixel);
-    const int y = viewport.y + static_cast<int>(clip.y / unitsPerPixel);
+    const int x = viewport.x + static_cast<int>((clip.x - viewport.originX) / unitsPerPixel);
+    const int y = viewport.y + static_cast<int>((clip.y - viewport.originY) / unitsPerPixel);
     const int w = static_cast<int>(clip.w / unitsPerPixel);
     const int h = static_cast<int>(clip.h / unitsPerPixel);
     g.Scissor(x, viewport.canvasHeight - (y + h), std::max(w, 0), std::max(h, 0));
@@ -283,8 +283,10 @@ void Renderer::clearTextCache(GladGLContext& gl)
 
 void Renderer::pixelToLayer(const Layer& layer, const LayerViewport& viewport, int px, int py, double& x, double& y)
 {
-    x = viewport.width > 0 ? static_cast<double>(px) * static_cast<double>(layer.width) / viewport.width : 0.0;
-    y = viewport.height > 0 ? static_cast<double>(py) * static_cast<double>(layer.height) / viewport.height : 0.0;
+    const double unitsWidth = viewport.unitsWidth > 0.0 ? viewport.unitsWidth : static_cast<double>(layer.width);
+    const double unitsHeight = viewport.unitsHeight > 0.0 ? viewport.unitsHeight : static_cast<double>(layer.height);
+    x = viewport.originX + (viewport.width > 0 ? static_cast<double>(px) * unitsWidth / viewport.width : 0.0);
+    y = viewport.originY + (viewport.height > 0 ? static_cast<double>(py) * unitsHeight / viewport.height : 0.0);
 }
 
 void Renderer::renderLayer(GladGLContext& gl, const Layer& layer, const LayerViewport& viewport,
@@ -295,7 +297,9 @@ void Renderer::renderLayer(GladGLContext& gl, const Layer& layer, const LayerVie
 
     impl.gl = &gl;
     impl.viewport = viewport;
-    impl.unitsPerPixel = static_cast<float>(layer.width) / static_cast<float>(viewport.width);
+    const double unitsWidth = viewport.unitsWidth > 0.0 ? viewport.unitsWidth : static_cast<double>(layer.width);
+    const double unitsHeight = viewport.unitsHeight > 0.0 ? viewport.unitsHeight : static_cast<double>(layer.height);
+    impl.unitsPerPixel = static_cast<float>(unitsWidth / viewport.width);
 
     const int glY = viewport.canvasHeight - (viewport.y + viewport.height);
     gl.Enable(GL_BLEND);
@@ -309,9 +313,10 @@ void Renderer::renderLayer(GladGLContext& gl, const Layer& layer, const LayerVie
     gl.ClearColor(bg[0], bg[1], bg[2], bg[3]);
     gl.Clear(GL_COLOR_BUFFER_BIT);
 
-    // layer units -> clip space (y flipped: ARINC origin is the top-left corner)
-    const glm::mat4 projection = glm::ortho(0.0F, static_cast<float>(layer.width), static_cast<float>(layer.height),
-                                            0.0F);
+    // layer units -> clip space (y flipped: ARINC origin is the top-left corner);
+    // the part of the layer the viewport shows (the whole layer by default)
+    const glm::mat4 projection = glm::ortho(static_cast<float>(viewport.originX), static_cast<float>(viewport.originX + unitsWidth),
+                                            static_cast<float>(viewport.originY + unitsHeight), static_cast<float>(viewport.originY));
     gl.UseProgram(impl.flat.id);
     gl.UniformMatrix4fv(impl.flat.projection, 1, GL_FALSE, glm::value_ptr(projection));
     gl.UseProgram(impl.textured.id);

@@ -203,6 +203,12 @@ private:
     void runConsoleScript(const std::string& source);
     /// J661_SMOKE=rpc: the server answered hello, describe, a script, an error with a hint, a screenshot.
     void smokeRpc();
+    /// One check of a self-check: `ok`, what was checked, the answer it came from.
+    using SmokeCheck = std::function<void(bool ok, const std::string& what, const editor::Value& result)>;
+    /// Runs the checks against the local server on a worker thread; logs "smoke: <name> ok".
+    void runSmoke(const char* name, std::function<void(const SmokeCheck&)> checks);
+    /// J661_SMOKE=feedback: rollback, Lua error hints, warnings, rect/scale screenshot, colours by name.
+    void smokeFeedback();
 
     EditorTab* currentTab() const;
     EditorTab* tabForPage(wxWindow* page) const;

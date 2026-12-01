@@ -93,6 +93,7 @@ Value HistoryEntry::toJson() const
 void History::clear()
 {
     entries_.clear();
+    stash_.clear();
     pending_.reset();
     position_ = 0;
     lastSave_ = 0;
@@ -107,8 +108,17 @@ void History::markUnsaved()
 void History::truncateRedo()
 {
     if (position_ < static_cast<std::ptrdiff_t>(entries_.size())) {
+        // a running script may have to give the branch back: keep it apart
+        if (preserveRedo_) {
+            stash_.insert(stash_.end(), std::make_move_iterator(entries_.begin() + position_), std::make_move_iterator(entries_.end()));
+        }
         entries_.resize(static_cast<std::size_t>(position_));
     }
+}
+
+void History::renumber()
+{
+    for (std::size_t i = 0; i < entries_.size(); ++i) entries_[i].index = static_cast<std::ptrdiff_t>(i);
 }
 
 const std::vector<Layer>* History::stateAfter(std::ptrdiff_t count) const
@@ -137,6 +147,7 @@ std::ptrdiff_t History::commit(std::vector<Layer> after)
     HistoryEntry& entry = *pending_;
     entry.after = std::move(after);
     entry.index = static_cast<std::ptrdiff_t>(entries_.size());
+    entry.run = run_;
     entries_.push_back(std::move(entry));
     pending_.reset();
     position_ = static_cast<std::ptrdiff_t>(entries_.size());
@@ -186,10 +197,44 @@ std::ptrdiff_t History::markSaved(std::string command, std::string description, 
     entry.params = std::move(params);
     entry.index = static_cast<std::ptrdiff_t>(entries_.size());
     entry.time = std::chrono::system_clock::now();
+    entry.run = run_;
     entries_.push_back(std::move(entry));
     position_ = static_cast<std::ptrdiff_t>(entries_.size());
     lastSave_ = position_;
     return position_ - 1;
+}
+
+std::vector<std::ptrdiff_t> History::entriesOfRun(int run) const
+{
+    std::vector<std::ptrdiff_t> out;
+    for (const HistoryEntry& e : entries_) {
+        if (run != 0 && e.run == run) out.push_back(e.index);
+    }
+    return out;
+}
+
+const std::vector<Layer>* History::rollbackRun(int run, std::ptrdiff_t position)
+{
+    // a save of the run wrote the partial state to the file: the document differs from it afterwards
+    const bool runSaved = std::any_of(entries_.begin(), entries_.end(), [run](const HistoryEntry& e) { return e.run == run && e.kind == EntryKind::Save; });
+    if (run != 0) {
+        std::erase_if(entries_, [run](const HistoryEntry& e) { return e.run == run; });
+    }
+    // the redo branch the run pushed over comes back when nothing else replaced it
+    if (!stash_.empty()) {
+        if (position_ == static_cast<std::ptrdiff_t>(entries_.size())) {
+            entries_.insert(entries_.end(), std::make_move_iterator(stash_.begin()), std::make_move_iterator(stash_.end()));
+        }
+        stash_.clear();
+    }
+    renumber();
+    position_ = std::clamp(position, std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(entries_.size()));
+    if (runSaved) {
+        lastSave_ = -1;
+    } else {
+        lastSave_ = std::clamp(lastSave_, std::ptrdiff_t{-1}, static_cast<std::ptrdiff_t>(entries_.size()));
+    }
+    return stateAfter(position_);
 }
 
 std::string History::clockText(std::chrono::system_clock::time_point time)

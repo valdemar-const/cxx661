@@ -16,6 +16,7 @@
 
 #include "arinc661/core/definition_loader.h"
 #include "arinc661/core/model.h"
+#include "arinc661/editor/commands.h"
 #include "arinc661/editor/export.h"
 #include "arinc661/editor/history.h"
 #include "arinc661/editor/value.h"
@@ -64,8 +65,11 @@ struct ScreenshotRequest {
 
 /// Draws a layer off screen and returns PNG bytes. Installed by the GUI
 /// (which owns the OpenGL context); nothing is installed without a window.
-using ScreenshotProvider = std::function<bool(const ScreenshotRequest&, std::string& png, int& width, int& height,
-                                               std::string& error)>;
+/// The provider may adjust `request` (a rectangle cut to the layer, a scale
+/// capped by OpenGL); the command reports what was drawn, `warnings` (when
+/// given) receives what was adjusted.
+using ScreenshotProvider = std::function<bool(ScreenshotRequest&, std::string& png, int& width, int& height,
+                                               std::string& error, std::vector<Warning>* warnings)>;
 
 /// Identity the API reports in hello().
 struct ApiInfo {
@@ -131,9 +135,16 @@ public:
     void rollbackChange();
     [[nodiscard]] bool changeOpen() const { return commandOpen_; }
     /// Everything the script changes until endScript() is one entry described
-    /// by the first lines of the script.
-    void beginScript(const std::string& firstLines);
+    /// by the first lines of the script. `run` numbers the entries of this run
+    /// so rollbackScript() can take them back (0: a drag of the user).
+    void beginScript(const std::string& firstLines, int run = 0);
+    /// Ends the run: the changes become entries of the history.
     void endScript();
+    /// Takes back everything run `run` changed: the changes not yet in the
+    /// history, the entries of the run, and the redo branch it pushed over.
+    /// Every document is as it was before the run. Returns how many documents
+    /// changed back.
+    std::size_t rollbackScript(int run);
     [[nodiscard]] bool inScript() const { return inGroup(); }
     /// Everything the following commands change until endGroup() is one entry
     /// of the history (a drag of a widget in the editor, a script ...).
@@ -142,6 +153,12 @@ public:
     [[nodiscard]] bool inGroup() const { return !scriptDescription_.empty(); }
     /// The description of the group being recorded ("" outside a group).
     [[nodiscard]] const std::string& groupDescription() const { return scriptDescription_; }
+    /// The number of the script run being recorded (0: none).
+    [[nodiscard]] int scriptRun() const { return scriptRun_; }
+    /// The commands of the run that changed a document, in order (for the answer of eval_script).
+    [[nodiscard]] const std::vector<std::string>& appliedCommands() const { return applied_; }
+    /// Forgets the list of applied commands (a new run begins).
+    void clearAppliedCommands() { applied_.clear(); }
 
     // --- history navigation -------------------------------------------------------
     bool undo(std::size_t steps, std::string* error);
@@ -172,6 +189,19 @@ public:
     void notify(ChangeNotice::Kind kind, Document* document, LayerId layer = 0, WidgetId widget = 0);
 
 private:
+    /// One document a script run changes: the states before and after its commands.
+    struct ScriptPart {
+        Document* document{nullptr};
+        LayerId layer{0};
+        std::vector<Layer> before;
+        std::vector<Layer> after;
+    };
+    /// A document as it was when a script run began.
+    struct ScriptMark {
+        Document* document{nullptr};
+        std::ptrdiff_t position{0};
+    };
+
     [[nodiscard]] std::vector<Layer> snapshot(const Document& document) const;
     void replaceLayers(Document& document, const std::vector<Layer>& state);
     void syncLayerIds(Document& document);
@@ -185,16 +215,17 @@ private:
     // the command being run
     std::vector<Layer> commandBefore_;
     Document* commandDocument_{nullptr};
+    std::string commandName_;                // the command being run (for the list of applied commands)
     bool commandOpen_{false};
-    // the entry a script builds (one document per entry: a command on another
-    // document closes the entry and starts another)
-    Document* scriptDocument_{nullptr};
+    // the entry a script builds: one part per document (a command on another
+    // document adds a part; every part becomes an entry of its document)
+    std::vector<ScriptPart> scriptParts_;
+    std::vector<ScriptMark> scriptMarks_;  // the documents as they were when the run began
     std::string scriptCommand_;             // "script", "drag" ...
-    std::vector<Layer> scriptBefore_;
-    std::vector<Layer> scriptAfter_;
     std::string scriptDescription_;
     Value scriptParams_;
-    LayerId scriptLayer_{0};
+    int scriptRun_{0};
+    std::vector<std::string> applied_;      // the commands of the run that changed something
     std::vector<std::filesystem::path> allowed_;
     std::filesystem::path base_;
 };

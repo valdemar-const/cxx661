@@ -90,6 +90,30 @@ CommandResult CommandResult::failure(std::string code, std::string message, std:
     return r;
 }
 
+CommandResult& CommandResult::warn(std::string param, std::string message, std::string correct, std::vector<std::string> suggest)
+{
+    Warning w;
+    w.param = std::move(param);
+    w.message = std::move(message);
+    w.correct = std::move(correct);
+    w.suggest = std::move(suggest);
+    warnings.push_back(std::move(w));
+    return *this;
+}
+
+/// The warnings as the API returns them: [{param, message, correct?, suggest?}].
+Value warningsJson(const std::vector<Warning>& warnings)
+{
+    JsonArray out;
+    for (const Warning& w : warnings) {
+        Value item = object({{"param", w.param}, {"message", w.message}});
+        if (!w.correct.empty()) item["correct"] = w.correct;
+        if (!w.suggest.empty()) item["suggest"] = w.suggest;
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
 Value CommandResult::toJson() const
 {
     Value out = Value::object();
@@ -103,6 +127,7 @@ Value CommandResult::toJson() const
         if (!hint.empty()) out["hint"] = hint;
         if (!suggests.empty()) out["suggest"] = suggests;
     }
+    if (!warnings.empty()) out["warnings"] = warningsJson(warnings);
     if (!next.empty()) {
         JsonArray hints;
         for (const Hint& h : next) hints.push_back(object({{"call", h.call}, {"why", h.why}}));
@@ -186,6 +211,18 @@ std::vector<std::string> CommandRegistry::parameterNames() const
     std::vector<std::string> out;
     for (const auto& [spec, handler] : commands_) {
         for (const ParamSpec& p : spec.params) out.push_back(p.name);
+    }
+    return out;
+}
+
+std::vector<std::string> CommandRegistry::groups() const
+{
+    std::vector<std::string> out;
+    for (const auto& [spec, handler] : commands_) {
+        const std::size_t dot = spec.name.find('.');
+        if (dot == std::string::npos) continue;
+        std::string group = spec.name.substr(0, dot);
+        if (std::find(out.begin(), out.end(), group) == out.end()) out.push_back(std::move(group));
     }
     return out;
 }
@@ -320,10 +357,22 @@ Value CommandRegistry::describe(const CommandSpec& spec) const
                                  {"fallback", p.fallback}}));
     }
     out["params"] = params;
+    out["data"] = resultKeys(spec);
     out["example"] = spec.example;
     out["modifies"] = spec.modifies;
     out["related"] = spec.related;
     return out;
+}
+
+Value CommandRegistry::resultKeys(const CommandSpec& spec)
+{
+    JsonArray keys;
+    for (const ResultKey& k : spec.result) {
+        Value item = object({{"name", k.name}, {"type", k.type}, {"description", k.description}});
+        if (k.optional) item["optional"] = true;
+        keys.push_back(std::move(item));
+    }
+    return keys;
 }
 
 std::string CommandRegistry::signature(const CommandSpec& spec)
@@ -340,22 +389,10 @@ std::string CommandRegistry::signature(const CommandSpec& spec)
 
 std::string CommandRegistry::exampleFor(const CommandSpec& spec, const EditorSession* session)
 {
-    // the example uses the identifiers of the open document when it has one
-    if (session == nullptr || session->current() == nullptr) return spec.example;
-    if (Layer* layer = session->defaultLayer(); layer != nullptr) {
-        std::string out = spec.example;
-        std::string replacement = "layer=" + std::to_string(layer->id);
-        for (std::string placeholder : {"layer=1", "layer=56", "layer=3", "layer=25"}) {
-            std::size_t at = out.find(placeholder);
-            if (at == std::string::npos) continue;
-            // "layer=1" must not match "layer=12"
-            const char next = at + placeholder.size() < out.size() ? out[at + placeholder.size()] : '\0';
-            if (next >= '0' && next <= '9') continue;
-            out.replace(at, placeholder.size(), replacement);
-            break;
-        }
-        return out;
-    }
+    // The examples need no identifiers of the document: a call without `layer`
+    // takes the shown layer, and the widgets an example needs are created in
+    // the example itself (local b = widget.add{...}).
+    (void)session;
     return spec.example;
 }
 

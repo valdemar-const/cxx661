@@ -31,16 +31,22 @@ TOOLS = [
     {
         "name": "eval_script",
         "description": ("Run a Lua 5.4 script inside the j661 editor over the opened Definition File. Every command of the "
-                        "API is a Lua function with the same name: df.open{path=...}, df.new{}, widgets.tree{layer=1}, "
-                        "widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}, param.set{layer=1, widget=2, name=\"LabelString\", "
-                        "value=\"Hi\"}, undo(), redo(), history.list(), help(\"widgets\"), describe(\"A661_PUSH_BUTTON\"). "
-                        "One run = one entry of the history (undo() reverts it whole). print() and errors go to `log`; "
-                        "the values the chunk returns are in `returns`. A failed command stops the script with a hint."),
+                        "API is a Lua function with the same name: df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}, df.new{}, "
+                        "layers.list{}, widgets.tree{}, widget.add{type=\"A661_PUSH_BUTTON\"} (no layer: the shown layer is taken), "
+                        "param.set{widget=<id>, name=\"LabelString\", value=\"Hi\"}, param.set{widget=<id>, name=\"ColorIndex\", "
+                        "value=\"red\"} (colours by name or index), undo(), redo(), history.list(), help(\"api\"), "
+                        "describe(\"widget.add\"), describe(\"colors\"). One run = one entry of the history. A failed run "
+                        "takes its changes back (rolled_back: true, undone: [...]) unless keep_changes is true. The answer "
+                        "explains every error: code, message, hint, suggest ('did you mean'), next; warnings list arguments "
+                        "that did not apply and keys read from a table that has them not. print() and errors go to `log`; "
+                        "the values the chunk returns are in `returns`; instructions is the exact VM instruction count."),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "source": {"type": "string", "description": "Lua source text"},
                 "name": {"type": "string", "description": "chunk name for the messages (default: script)"},
+                "keep_changes": {"type": "boolean", "description": "keep the changes of a failed run (default: false: they are rolled back; "
+                                                                   "the answer then names the history entry and undo() takes them back)"},
             },
             "required": ["source"],
         },
@@ -56,9 +62,10 @@ TOOLS = [
     },
     {
         "name": "describe",
-        "description": ("Describe a command (\"widget.add\"), a section (\"widgets\"), a widget type (\"A661_PUSH_BUTTON\") or a "
-                        "parameter (\"A661_PUSH_BUTTON.Visible\"): signature, types, allowed values, supplement range, example, "
-                        "related names. Without a name: an overview of everything. A typo gets suggestions."),
+        "description": ("Describe a command (\"widget.add\": signature, parameters, the keys of `data` with their types, example), "
+                        "a section (\"widgets\"), a widget type (\"A661_PUSH_BUTTON\"), a parameter (\"A661_PUSH_BUTTON.Visible\") or a "
+                        "graphics table (\"colors\", \"fonts\", \"line_styles\", \"colors.red\"). Without a name: an overview of everything. "
+                        "A typo gets suggestions."),
         "inputSchema": {
             "type": "object",
             "properties": {"name": {"type": "string", "description": "command, section, widget type or parameter (optional)"}},
@@ -66,7 +73,9 @@ TOOLS = [
     },
     {
         "name": "screenshot",
-        "description": "PNG picture of a layer as the editor draws it (off screen). Returns the image and its size.",
+        "description": ("PNG picture of a layer drawn off screen. rect = [x, y, width, height] in layer units (1/100 mm), "
+                        "scale = pixels per layer unit: the picture is exactly width*scale x height*scale pixels and shows "
+                        "that rectangle (default: the whole layer at the canvas size). Returns the image and its size."),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -83,9 +92,11 @@ INSTRUCTIONS = (
     "j661-editor: the ARINC 661 Definition File editor with one API for people, Lua scripts and agents. "
     "The tools eval_script, help, describe and screenshot forward to the editor's local management server. "
     "Start with describe() (overview) or eval_script('return hello().data.start'); every answer carries "
-    "`next` (likely calls) and, on errors, `hint` and `suggest` ('did you mean'). "
-    "Commands are Lua functions with dotted names and a table of named arguments: "
-    "widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}; one script run is one history entry, undo() reverts it."
+    "`next` (likely calls) and, on errors, `hint` and `suggest` ('did you mean'); `warnings` tell what did not apply. "
+    "Commands are Lua functions with dotted names and a table of named arguments: widget.add{type=\"A661_PUSH_BUTTON\"} "
+    "(no layer: the shown layer is taken); the widget command is widget.get, the group widgets holds widgets.list/widgets.tree. "
+    "describe('command') lists the keys of data and their types; describe('colors') lists the colour table (colours by name or index). "
+    "One script run is one history entry; a failed run is rolled back (rolled_back: true) unless keep_changes is true."
 )
 
 
@@ -171,6 +182,8 @@ def call_tool(client: EditorClient, name: str, arguments: dict) -> dict:
         params = {"source": source}
         if isinstance(arguments.get("name"), str):
             params["name"] = arguments["name"]
+        if isinstance(arguments.get("keep_changes"), bool):
+            params["keep_changes"] = arguments["keep_changes"]
         result = client.call("eval_script", params)
     elif name == "help":
         result = client.call("help", {"topic": arguments["topic"]} if arguments.get("topic") else {})
@@ -193,7 +206,8 @@ def hello_instructions(client: EditorClient) -> str:
     return (f"{data.get('what', INSTRUCTIONS)} Address: {data.get('url', client.url)}. "
             f"DF: {data.get('df', '')} First calls: {start}. "
             f"Sections: {', '.join(section.get('name', '') for section in data.get('sections', []))}. "
-            "Answers carry `next` (likely calls) and on errors `hint` and `suggest`.")
+            "Answers carry `next` (likely calls); errors carry `hint` and `suggest` ('did you mean'); "
+            "`warnings` tell arguments that did not apply; a failed script is rolled back unless keep_changes is true.")
 
 
 def serve(client: EditorClient) -> None:

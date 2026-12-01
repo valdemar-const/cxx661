@@ -236,14 +236,27 @@ PointF PaintContext::drawText(const std::string& str, const Color& color, float 
     // rasterizer takes the value as the pixel height of the font.
     const float boxPx = h / unitsPerPixel;
     int pixelHeight = 0;
+    const float textScale = options.textScale > 0.0F ? options.textScale : 1.0F;
     TextStyle style = textStyleFor(def, fontIndex);
-    if (style.pointSize > 0) pixelHeight = style.pointSize * 96 / 72;
-    if (pixelHeight <= 0 || pixelHeight > boxPx) pixelHeight = std::clamp(static_cast<int>(boxPx * 0.78F), 7, 200);
+    if (style.pointSize > 0) pixelHeight = static_cast<int>(style.pointSize * 96 / 72 * textScale);
+    if (pixelHeight <= 0 || pixelHeight > boxPx) pixelHeight = std::clamp(static_cast<int>(boxPx * 0.78F), 7, static_cast<int>(200.0F * std::max(1.0F, textScale)));
     style.pointSize = std::max(pixelHeight, 6);
     std::string key = "t:" + std::to_string(style.pointSize) + ":" + style.family + (style.bold ? "b" : "")
                       + (style.italic ? "i" : "") + ":" + color.toHex() + ":" + str;
-    const Bitmap bitmap = text.rasterize(str, style, color);
+    Bitmap bitmap = text.rasterize(str, style, color);
     if (bitmap.empty()) return {};
+    // a capture at an explicit scale: the label also has to fit the width of
+    // its box (the table fonts grow with the scale; a label wider than its
+    // widget would cover its neighbours)
+    if (options.textScale != 1.0F && bitmap.width > 0 && static_cast<float>(bitmap.width) > w / unitsPerPixel) {
+        const int fitted = std::max(6, static_cast<int>(static_cast<float>(pixelHeight) * (w / unitsPerPixel) / static_cast<float>(bitmap.width)));
+        if (fitted < pixelHeight) {
+            style.pointSize = fitted;
+            key = "t:" + std::to_string(fitted) + ":" + style.family + (style.bold ? "b" : "") + (style.italic ? "i" : "") + ":" + color.toHex() + ":" + str;
+            bitmap = text.rasterize(str, style, color);
+            if (bitmap.empty()) return {};
+        }
+    }
     const TextureCache::Entry entry = textures.text(*gl, key, bitmap);
     if (entry.id == 0) return {};
     const float bw = static_cast<float>(bitmap.width) * unitsPerPixel;

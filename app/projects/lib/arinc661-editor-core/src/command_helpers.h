@@ -17,6 +17,25 @@ namespace arinc661::editor::commands_internal {
 
 using json = Value;
 
+/// Short names of the result key types (see ResultKey::type).
+inline constexpr const char* kArray = "array";
+inline constexpr const char* kObject = "object";
+inline constexpr const char* kString = "string";
+inline constexpr const char* kInteger = "integer";
+inline constexpr const char* kNumber = "number";
+inline constexpr const char* kBoolean = "boolean";
+inline constexpr const char* kNull = "null";
+
+inline ResultKey key(std::string name, const char* type, std::string description, bool optional = false)
+{
+    ResultKey k;
+    k.name = std::move(name);
+    k.type = type;
+    k.description = std::move(description);
+    k.optional = optional;
+    return k;
+}
+
 /// The document of a call: `document` (name) or the current one; nullptr with `failure` set.
 inline Document* documentOf(EditorSession& session, const Value& args, CommandResult* failure)
 {
@@ -185,7 +204,345 @@ inline json layerSummary(const Layer& layer, std::size_t widgets)
                    {"active", layer.active}});
 }
 
-inline json paramJson(const Widget& widget, const Prop& prop, const WidgetCatalog& catalog)
+/// The entries of the colour table as the API lists them.
+inline JsonArray colorEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const ColorEntry& entry : graphics.colors) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        out.push_back(object({{"index", entry.index},
+                              {"name", entry.name},
+                              {"rgb", JsonArray{entry.color.r, entry.color.g, entry.color.b}},
+                              {"hex", entry.color.toHex()}}));
+    }
+    return out;
+}
+
+/// The entries of the font table.
+inline JsonArray fontEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const FontEntry& entry : graphics.fonts) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        out.push_back(object({{"index", entry.index},
+                              {"name", entry.name},
+                              {"size", entry.size},
+                              {"bold", entry.bold},
+                              {"italic", entry.italic},
+                              {"family", entry.physicalName}}));
+    }
+    return out;
+}
+
+/// The entries of the line style table.
+inline JsonArray lineStyleEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const LineStyleEntry& entry : graphics.lineStyles) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        JsonArray dash;
+        for (int d : entry.dash) dash.push_back(d);
+        out.push_back(object({{"index", entry.index}, {"name", entry.name}, {"width", entry.width}, {"cap", entry.cap}, {"join", entry.join}, {"dash", dash}}));
+    }
+    return out;
+}
+
+/// The entries of the clipping table.
+inline JsonArray clipEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const ClipEntry& entry : graphics.clippings) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        out.push_back(object({{"index", entry.index}, {"name", entry.name}, {"path", entry.path}}));
+    }
+    return out;
+}
+
+/// The entries of the blinking table.
+inline JsonArray blinkEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const BlinkEntry& entry : graphics.blinkings) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        JsonArray scheme;
+        for (int d : entry.scheme) scheme.push_back(d);
+        out.push_back(object({{"index", entry.index}, {"name", entry.name}, {"scheme_ms", scheme}, {"start_visible", entry.startVisible}}));
+    }
+    return out;
+}
+
+/// The entries of the frequency table.
+inline JsonArray frequencyEntries(const GraphicsConfig& graphics, const std::string& filter)
+{
+    JsonArray out;
+    for (const FrequencyEntry& entry : graphics.frequencies) {
+        if (!filter.empty() && !containsIgnoreCase(entry.name, filter) && !containsIgnoreCase(std::to_string(entry.index), filter)) continue;
+        out.push_back(object({{"index", entry.index}, {"name", entry.name}, {"delay_ms", entry.delay}}));
+    }
+    return out;
+}
+
+/// The graphics table `name` (colors, fonts, line_styles, clippings, blinkings, frequencies): nullptr when there is none.
+struct GraphicsTable {
+    std::string name;
+    std::string title;
+    JsonArray entries;
+    int defaultIndex{0};
+    std::string example;
+    std::string paramName;          // the parameter that refers to the table ("ColorIndex")
+    const char* exampleType{nullptr}; // the widget type the example prefers (a graphic primitive)
+};
+
+inline std::optional<GraphicsTable> graphicsTable(const GraphicsConfig& graphics, const std::string& name, const std::string& filter = {})
+{
+    const auto table = [&](const char* title, JsonArray entries, int defaultIndex, const char* example, const char* paramName, const char* exampleType) {
+        GraphicsTable t;
+        t.name = name;
+        t.title = title;
+        t.entries = std::move(entries);
+        t.defaultIndex = defaultIndex;
+        t.example = example;
+        t.paramName = paramName;
+        t.exampleType = exampleType;
+        return t;
+    };
+    if (name == "colors" || name == "colours" || name == "color") {
+        return table("Цвета", colorEntries(graphics, filter), graphics.defaultColorIndex, "param.set{widget=1, name=\"ColorIndex\", value=\"red\"}", "ColorIndex", "A661_GP_RECTANGLE");
+    }
+    if (name == "fonts" || name == "font") {
+        return table("Шрифты", fontEntries(graphics, filter), graphics.defaultFontIndex, "param.set{widget=1, name=\"Font\", value=\"t1\"}", "Font", "A661_LABEL");
+    }
+    if (name == "line_styles" || name == "linestyles" || name == "lineStyles" || name == "line_style") {
+        return table("Стили линий", lineStyleEntries(graphics, filter), 0, "param.set{widget=1, name=\"LineStyleIndex\", value=\"dotted\"}", "LineStyleIndex", "A661_GP_LINE");
+    }
+    if (name == "clippings" || name == "clipping" || name == "clip") {
+        return table("Клиппинги", clipEntries(graphics, filter), 0, "param.set{widget=1, name=\"ClipIndex\", value=\"Rectangle\"}", "ClipIndex", "A661_GP_RECTANGLE");
+    }
+    if (name == "blinkings" || name == "blinking" || name == "blink") {
+        return table("Мигания", blinkEntries(graphics, filter), 0, "param.set{widget=1, name=\"BlinkingIndex\", value=\"second\"}", "BlinkingIndex", "A661_LABEL");
+    }
+    if (name == "frequencies" || name == "frequency") {
+        return table("Частоты анимации", frequencyEntries(graphics, filter), 0, "param.set{widget=1, name=\"FreqIndex\", value=1}", "FreqIndex", "A661_GP_ARC_CIRCLE");
+    }
+    return std::nullopt;
+}
+
+inline std::vector<std::string> graphicsTableNames()
+{
+    return {"colors", "fonts", "line_styles", "clippings", "blinkings", "frequencies"};
+}
+
+/// A value of a table parameter (colour, font ...) with both forms: the index and the name.
+/// Added to params.list / param.get answers as `name`, and for colours as `rgb`.
+inline void addTableForms(json& out, const catalog::ParamDef& def, const std::int64_t index, const GraphicsConfig& graphics)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color:
+        if (const ColorEntry* entry = graphics.color(static_cast<int>(index)); entry != nullptr) {
+            out["name"] = entry->name;
+            out["rgb"] = JsonArray{entry->color.r, entry->color.g, entry->color.b};
+        }
+        break;
+    case catalog::ApiType::Font:
+        if (const FontEntry* entry = graphics.font(static_cast<int>(index)); entry != nullptr) out["name"] = entry->name;
+        break;
+    case catalog::ApiType::LineStyle:
+        for (const LineStyleEntry& entry : graphics.lineStyles) {
+            if (entry.index == index) out["name"] = entry.name;
+        }
+        break;
+    case catalog::ApiType::Clip:
+        for (const ClipEntry& entry : graphics.clippings) {
+            if (entry.index == index) out["name"] = entry.name;
+        }
+        break;
+    case catalog::ApiType::Blink:
+        for (const BlinkEntry& entry : graphics.blinkings) {
+            if (entry.index == index) out["name"] = entry.name;
+        }
+        break;
+    case catalog::ApiType::Frequency:
+        for (const FrequencyEntry& entry : graphics.frequencies) {
+            if (entry.index == index) out["name"] = entry.name;
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/// Whether the parameter is an index into a graphics table (name or index in a DF).
+inline bool isGraphicsIndex(const catalog::ParamDef& def)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color: case catalog::ApiType::Font: case catalog::ApiType::LineStyle:
+    case catalog::ApiType::Clip: case catalog::ApiType::Blink: case catalog::ApiType::Frequency:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// The names of a graphics table (for the suggestions).
+inline std::vector<std::string> graphicsNames(const GraphicsConfig& graphics, catalog::ApiType api)
+{
+    std::vector<std::string> out;
+    switch (api) {
+    case catalog::ApiType::Color:
+        for (const ColorEntry& e : graphics.colors) out.push_back(e.name);
+        break;
+    case catalog::ApiType::Font:
+        for (const FontEntry& e : graphics.fonts) out.push_back(e.name);
+        break;
+    case catalog::ApiType::LineStyle:
+        for (const LineStyleEntry& e : graphics.lineStyles) out.push_back(e.name);
+        break;
+    case catalog::ApiType::Clip:
+        for (const ClipEntry& e : graphics.clippings) out.push_back(e.name);
+        break;
+    case catalog::ApiType::Blink:
+        for (const BlinkEntry& e : graphics.blinkings) out.push_back(e.name);
+        break;
+    case catalog::ApiType::Frequency:
+        for (const FrequencyEntry& e : graphics.frequencies) out.push_back(e.name);
+        break;
+    default:
+        break;
+    }
+    return out;
+}
+
+/// The table a parameter refers to, for the hint phrases ("таблица цветов: describe(\"colors\")").
+inline std::string tableHint(const catalog::ParamDef& def)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color: return "таблица цветов: describe(\"colors\") или graphics.colors{}";
+    case catalog::ApiType::Font: return "таблица шрифтов: describe(\"fonts\") или graphics.fonts{}";
+    case catalog::ApiType::LineStyle: return "таблица стилей линий: describe(\"line_styles\")";
+    case catalog::ApiType::Clip: return "таблица клиппингов: describe(\"clippings\")";
+    case catalog::ApiType::Blink: return "таблица миганий: describe(\"blinkings\")";
+    case catalog::ApiType::Frequency: return "таблица частот: describe(\"frequencies\")";
+    default: return {};
+    }
+}
+
+/// The describe() call that lists the table of a parameter.
+inline std::string tableDescribeCall(const catalog::ParamDef& def)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color: return "describe(\"colors\")";
+    case catalog::ApiType::Font: return "describe(\"fonts\")";
+    case catalog::ApiType::LineStyle: return "describe(\"line_styles\")";
+    case catalog::ApiType::Clip: return "describe(\"clippings\")";
+    case catalog::ApiType::Blink: return "describe(\"blinkings\")";
+    case catalog::ApiType::Frequency: return "describe(\"frequencies\")";
+    default: return "describe()";
+    }
+}
+
+/// The widget type that best shows a parameter: a simple graphic primitive that has it.
+inline const char* representativeType(const catalog::ParamDef& def)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color: case catalog::ApiType::Clip: return "A661_GP_RECTANGLE";
+    case catalog::ApiType::Font: case catalog::ApiType::Blink: return "A661_LABEL";
+    case catalog::ApiType::LineStyle: return "A661_GP_LINE";
+    default: return nullptr; // the order of the standard
+    }
+}
+
+/// The widget types of the current supplement that can be added and have a parameter `name`,
+/// at most `limit`; `total` gets the number of all of them. `prefer` (a type that has the
+/// parameter) comes first, then the order of the standard.
+inline std::vector<std::string> typesWithParam(const WidgetCatalog& catalog, const std::string& name, std::size_t limit = 3, std::size_t* total = nullptr,
+                                               const char* prefer = nullptr)
+{
+    std::vector<std::string> types;
+    std::size_t count = 0;
+    if (prefer != nullptr && catalog.findParam(prefer, name) != nullptr) {
+        ++count;
+        types.push_back(prefer);
+    }
+    for (const catalog::WidgetDef* def : catalog.widgets()) {
+        if (!def->hasRenderer || catalog.findParam(def->arincId, name) == nullptr) continue;
+        if (!types.empty() && types.front() == def->arincId) continue;
+        ++count;
+        if (types.size() < limit) types.push_back(def->arincId);
+    }
+    if (total != nullptr) *total = count;
+    return types;
+}
+
+/// `typesWithParam` with the representative type of the parameter first (a graphic
+/// primitive for the parameters of the graphics tables), else the order of the standard.
+inline std::vector<std::string> paramTypes(const WidgetCatalog& catalog, const std::string& name, std::size_t limit = 3, std::size_t* total = nullptr)
+{
+    std::vector<std::string> types = typesWithParam(catalog, name, 1);
+    if (types.empty()) {
+        if (total != nullptr) *total = 0;
+        return {};
+    }
+    const catalog::ParamDef* pdef = catalog.findParam(types.front(), name);
+    const char* prefer = pdef != nullptr ? representativeType(*pdef) : nullptr;
+    return typesWithParam(catalog, name, limit, total, prefer);
+}
+
+/// The first widget of a layer (the order of the tree) that has a parameter `name`.
+inline const Widget* firstWidgetWith(Layer& layer, const char* paramName)
+{
+    const Widget* found = nullptr;
+    layer.walkWidgets([&](const Widget& w) {
+        if (found == nullptr && w.find(paramName) != nullptr) found = &w;
+        return found == nullptr;
+    });
+    return found;
+}
+
+/// The call that uses an entry of a graphics table so that it works: on the widget of the
+/// shown layer that has the parameter of the table, else on a new widget of a type that has it.
+/// Empty when no widget type of the supplement has the parameter (the catalogue knows no
+/// LineStyleIndex): the table is read only, then.
+inline std::string tableUseExample(const EditorSession& session, const GraphicsTable& table)
+{
+    if (table.paramName.empty()) return {};
+    if (typesWithParam(session.catalog(), table.paramName, 1, nullptr, table.exampleType).empty()) return {};
+    (void)0;
+    // the value: the first named entry of the (maybe filtered) table, else the first index
+    std::string value;
+    for (const Value& e : table.entries) {
+        const std::string entryName = stringOr(e, "name", "");
+        if (!entryName.empty()) {
+            value = "\"" + entryName + "\"";
+            break;
+        }
+    }
+    if (value.empty()) value = table.entries.empty() ? "0" : valueText(at(table.entries.front(), "index"));
+    if (Layer* layer = session.defaultLayer(); layer != nullptr) {
+        if (const Widget* widget = firstWidgetWith(*layer, table.paramName.c_str()); widget != nullptr) {
+            return "param.set{widget=" + std::to_string(widget->id) + ", name=\"" + table.paramName + "\", value=" + value + "}";
+        }
+    }
+    const std::vector<std::string> types = typesWithParam(session.catalog(), table.paramName, 1, nullptr, table.exampleType);
+    if (types.empty()) return {};
+    return "local w = widget.add{type=\"" + types.front() + "\"}\nparam.set{widget=w.data.id, name=\"" + table.paramName + "\", value=" + value + "}";
+}
+
+/// Whether the text of a graphics index parameter means an entry: a name of
+/// its table or an integer index.
+inline bool graphicsIndexAccepted(const std::string& text, const catalog::ParamDef& def, const GraphicsConfig& graphics)
+{
+    switch (def.api) {
+    case catalog::ApiType::Color: return graphics.resolveColor(text).has_value();
+    case catalog::ApiType::Font: return graphics.resolveFont(text).has_value();
+    default: break;
+    }
+    for (const std::string& name : graphicsNames(graphics, def.api)) {
+        if (iequals(name, text)) return true;
+    }
+    return parseInteger(text).has_value();
+}
+
+inline json paramJson(const Widget& widget, const Prop& prop, const WidgetCatalog& catalog, const GraphicsConfig* graphics)
 {
     json out = json::object();
     const catalog::ParamDef* def = catalog.findParam(widget.type, prop.name);
@@ -201,6 +558,13 @@ inline json paramJson(const Widget& widget, const Prop& prop, const WidgetCatalo
             JsonArray allowed;
             for (std::uint8_t i = 0; i < def->enumeratorCount; ++i) allowed.push_back(def->enumerators[i].name);
             out["allowed"] = allowed;
+        }
+        if (graphics != nullptr && isGraphicsIndex(*def)) {
+            if (auto index = get_if<std::int64_t>(&prop.value)) {
+                Value resolved = object({{"index", *index}});
+                addTableForms(resolved, *def, *index, *graphics);
+                out["resolved"] = resolved;
+            }
         }
     }
     return out;
@@ -262,14 +626,39 @@ inline json paramDefJson(const catalog::ParamDef& def, const char* widgetType)
         for (std::uint8_t i = 0; i < def.enumeratorCount; ++i) allowed.push_back(def.enumerators[i].name);
         out["allowed"] = allowed;
     }
+    if (isGraphicsIndex(def)) out["table"] = tableHint(def);
     if (def.maxLength != nullptr && def.maxLength[0] != '\0') out["max_length_param"] = def.maxLength;
     std::string exampleValue = "0";
     if (def.enumeratorCount > 0) exampleValue = def.enumerators[0].name;
     else if (displayType(def) == "String") exampleValue = "\"text\"";
     else if (displayType(def) == "Float" || displayType(def) == "Double") exampleValue = "1.5";
-    out["example"] = std::string("param.set{layer=1, widget=2, name=\"") + def.name + "\", value=" + exampleValue + "}";
+    else if (def.api == catalog::ApiType::Color) exampleValue = "\"red\"";
+    else if (def.api == catalog::ApiType::Font) exampleValue = "\"t1\"";
+    // the example works on any DF: it creates the widget it needs
+    const std::string type = widgetType != nullptr ? std::string(widgetType) : "A661_PUSH_BUTTON";
+    out["example"] = "local w = widget.add{type=\"" + type + "\"}\nparam.set{widget=w.data.id, name=\"" + def.name + "\", value=" + exampleValue + "}";
     if (widgetType != nullptr) out["widget"] = widgetType;
     return out;
+}
+
+/// The failure for a parameter that the widget type does not have (`suggests`: the close
+/// parameter names of the type; `hint`: how to list them). A parameter that other types have
+/// (ColorIndex, Font, ...) names those types and shows a call that works.
+inline CommandResult paramMissing(const WidgetCatalog& catalog, const std::string& widgetType, const std::string& name,
+                                  const std::vector<std::string>& suggests, const std::string& hint)
+{
+    std::size_t total = 0;
+    const std::vector<std::string> types = paramTypes(catalog, name, 3, &total);
+    const catalog::ParamDef* pdef = types.empty() ? nullptr : catalog.findParam(types.front(), name);
+    std::string message = "у виджета " + widgetType + " нет параметра '" + name + "'";
+    if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
+    CommandResult r = CommandResult::failure("NOT_FOUND", message, hint, suggests);
+    if (types.empty() || pdef == nullptr) return r;
+    r.message += "; параметр есть у " + joinNames(types) + (total > types.size() ? " (всего " + std::to_string(total) + " типов)" : "");
+    r.hint += "; параметр '" + name + "' есть у " + joinNames(types) + ": describe(\"" + types.front() + "." + name + "\")";
+    r.next.push_back({"describe(\"" + types.front() + "." + name + "\")", "описание параметра"});
+    if (pdef != nullptr) r.next.push_back({stringOr(paramDefJson(*pdef, types.front().c_str()), "example", ""), "добавить виджет типа, у которого есть этот параметр"});
+    return r;
 }
 
 inline json widgetDefJson(const WidgetCatalog& catalog, const catalog::WidgetDef& def)
@@ -302,16 +691,51 @@ inline json widgetDefJson(const WidgetCatalog& catalog, const catalog::WidgetDef
         events.push_back(object({{"name", e->arincId}, {"hex_id", arinc661::hex(e->hexId)}, {"params", e->paramCount}}));
     }
     out["events"] = events;
-    out["example"] = "widget.add{layer=1, type=\"" + std::string(def.arincId) + "\"}";
+    out["example"] = "widget.add{type=\"" + std::string(def.arincId) + "\"}";
     return out;
+}
+
+/// The keys every widget answer carries (widget.get, widget.add ...).
+inline std::vector<ResultKey> widgetKeys(bool withParams)
+{
+    std::vector<ResultKey> keys = {key("layer", kInteger, "слой"), key("id", kInteger, "идентификатор"), key("name", kString, "имя"),
+                                   key("type", kString, "тип ARINC 661"), key("parent", kInteger, "id контейнера (нет ключа: корень слоя)", true),
+                                   key("parent_name", kString, "имя контейнера"), key("index", kInteger, "место в списке родителя"),
+                                   key("x", kInteger, "PosX"), key("y", kInteger, "PosY"), key("width", kInteger, "SizeX (нет ключа: у типа нет параметра)", true),
+                                   key("height", kInteger, "SizeY (нет ключа: у типа нет параметра)", true), key("visible", kBoolean, "Visible"),
+                                   key("enable", kBoolean, "Enable"), key("path", kString, "путь идентификаторов от корня слоя"),
+                                   key("children", kInteger, "число детей")};
+    if (withParams) keys.push_back(key("params", kArray, "параметры: [{name, raw, value, type, allowed?, name?, rgb?}]"));
+    return keys;
+}
+
+inline std::vector<ResultKey> historyKeys()
+{
+    return {key("position", kInteger, "сколько записей применено"), key("current", kInteger, "индекс текущей записи (нет ключа: в начале)", true),
+            key("modified", kBoolean, "есть несохранённые изменения"), key("can_undo", kBoolean, "undo() возможен"),
+            key("can_redo", kBoolean, "redo() возможен")};
+}
+
+inline std::vector<ResultKey> documentKeys()
+{
+    return {key("name", kString, "имя DF"), key("file", kString, "файл (нет ключа: не сохранён)", true), key("layers", kArray, "идентификаторы слоёв"),
+            key("shown_layer", kInteger, "показанный слой (его берут команды без layer)"), key("modified", kBoolean, "есть несохранённые изменения"),
+            key("new", kBoolean, "создан df.new и не сохранён"), key("history", kObject, "история: entries, position, current, modified, can_undo, can_redo")};
+}
+
+inline std::vector<ResultKey> layerSummaryKeys()
+{
+    return {key("id", kInteger, "идентификатор"), key("name", kString, "имя слоя"), key("appli_id", kInteger, "приложение"),
+            key("context", kInteger, "номер контекста"), key("width", kInteger, "ширина, 1/100 мм"), key("height", kInteger, "высота, 1/100 мм"),
+            key("widgets", kInteger, "число виджетов"), key("visible", kBoolean, "видим"), key("active", kBoolean, "активен")};
 }
 
 /// The first lines of a script, for the description of its history entry.
 inline std::string scriptHead(const std::string& source)
 {
-    std::string out;
     std::istringstream lines(source);
     std::string line;
+    std::string out;
     int count = 0;
     while (std::getline(lines, line) && count < 3) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -327,13 +751,25 @@ inline std::string scriptHead(const std::string& source)
 }
 
 /// A describing error for a value that does not fit a parameter.
-inline CommandResult badValue(const std::string& widgetType, const catalog::ParamDef& def, const std::string& text)
+inline CommandResult badValue(const std::string& widgetType, const catalog::ParamDef& def, const std::string& text,
+                              const GraphicsConfig* graphics = nullptr)
 {
     std::vector<std::string> names;
     for (std::uint8_t i = 0; i < def.enumeratorCount; ++i) names.push_back(def.enumerators[i].name);
     std::string allowed;
     if (!names.empty()) {
         allowed = joinNames(names);
+    } else if (isGraphicsIndex(def) && graphics != nullptr) {
+        const std::vector<std::string> table = graphicsNames(*graphics, def.api);
+        allowed = "имя из таблицы или индекс; " + tableHint(def);
+        std::vector<std::string> suggests = closest(text, table, 3, 40.0);
+        std::string message = "значение '" + text + "' не подходит для параметра " + def.name + " виджета " + widgetType + " (" +
+                              std::string(displayType(def)) + ")";
+        if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
+        CommandResult r = CommandResult::failure("BAD_VALUE", message, allowed, suggests);
+        r.next.push_back({tableDescribeCall(def), "имена и индексы таблицы"});
+        r.next.push_back({"describe(\"" + widgetType + "." + def.name + "\")", "описание параметра"});
+        return r;
     } else if (isIntegerType(def.type) || def.type == catalog::WireType::Bool) {
         allowed = "целое число (тип " + std::string(displayType(def)) + ")";
     } else if (def.type == catalog::WireType::Float) {
@@ -352,6 +788,81 @@ inline CommandResult badValue(const std::string& widgetType, const catalog::Para
     return r;
 }
 
+/// Checks a parameter text against the catalogue (and the graphics tables)
+/// before anything changes; a failure when it does not fit.
+inline std::optional<CommandResult> checkParamText(const std::string& widgetType, const catalog::ParamDef& def, const std::string& text,
+                                                    const GraphicsConfig* graphics = nullptr)
+{
+    if (def.enumeratorCount > 0) {
+        if (!enumeratorValue(def, text).has_value() && !parseInteger(text).has_value()) return badValue(widgetType, def, text, graphics);
+        return std::nullopt;
+    }
+    if (isGraphicsIndex(def)) {
+        if (graphics != nullptr ? graphicsIndexAccepted(text, def, *graphics) : parseInteger(text).has_value()) return std::nullopt;
+        return badValue(widgetType, def, text, graphics);
+    }
+    switch (def.type) {
+    case catalog::WireType::Bool:
+        if (!parseBool(text).has_value()) return badValue(widgetType, def, text, graphics);
+        break;
+    case catalog::WireType::UChar: case catalog::WireType::Char:
+    case catalog::WireType::Short: case catalog::WireType::UShort:
+    case catalog::WireType::Long: case catalog::WireType::ULong:
+    case catalog::WireType::LongLong:
+        if (!parseInteger(text).has_value()) return badValue(widgetType, def, text, graphics);
+        break;
+    case catalog::WireType::Float:
+        if (!parseReal(text).has_value()) return badValue(widgetType, def, text, graphics);
+        break;
+    default: break;
+    }
+    return std::nullopt;
+}
+
+/// The index a graphics parameter means: the parsed value, else its text
+/// resolved against the table (a widget created by the editor holds the
+/// default colour as text only).
+inline std::optional<std::int64_t> resolvedIndex(const Prop& prop, const catalog::ParamDef& def, const GraphicsConfig& graphics)
+{
+    if (auto i = get_if<std::int64_t>(&prop.value)) return *i;
+    if (prop.raw.empty()) return std::nullopt;
+    switch (def.api) {
+    case catalog::ApiType::Color: return graphics.resolveColor(prop.raw);
+    case catalog::ApiType::Font: return graphics.resolveFont(prop.raw);
+    default: return parseInteger(prop.raw);
+    }
+}
+
+/// The position-like parameters of a widget type ("PosXStart", "PosX2" ...), for the warning about x/y.
+inline std::vector<std::string> positionParams(const WidgetCatalog& catalog, const std::string& type, char axis)
+{
+    std::vector<std::string> out;
+    const std::string needle = std::string("Pos") + axis;
+    for (const catalog::ParamDef* p : catalog.params(type)) {
+        if (std::string_view(p->name).starts_with(needle)) out.push_back(p->name);
+    }
+    return out;
+}
+
+/// Warns that `x`/`y` do not apply to a widget type without PosX/PosY.
+inline void warnPosition(CommandResult& r, const WidgetCatalog& catalog, const std::string& type, bool hasX, bool hasY)
+{
+    const auto warn = [&](const char* arg, char axis) {
+        const std::vector<std::string> positions = positionParams(catalog, type, axis);
+        std::string message = "тип " + type + " не имеет параметра Pos" + std::string(1, axis) + ": аргумент " + arg + " не применён";
+        std::string correct;
+        if (!positions.empty()) {
+            correct = positions.front();
+            message += "; у типа есть " + joinNames(positions) + " — задайте их в params или param.set";
+        } else {
+            message += "; положение этого типа задаёт контейнер";
+        }
+        r.warn(arg, message, correct, positions);
+    };
+    if (hasX) warn("x", 'X');
+    if (hasY) warn("y", 'Y');
+}
+
 /// Sets parameters of a widget from the `params` object; a failure when one does not fit.
 inline std::optional<CommandResult> applyParams(Widget& widget, const Value& params, const CdsDefinition& def)
 {
@@ -368,43 +879,16 @@ inline std::optional<CommandResult> applyParams(Widget& widget, const Value& par
             std::vector<std::string> names;
             for (const catalog::ParamDef* p : catalog.params(widget.type)) names.push_back(p->name);
             std::vector<std::string> suggests = closest(name, names, 3, 50.0);
-            std::string message = "у виджета " + widget.type + " нет параметра '" + name + "'";
-            if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
-            CommandResult r = CommandResult::failure("NOT_FOUND", message, "параметры типа: describe(\"" + widget.type + "\")", suggests);
+            CommandResult r = paramMissing(catalog, widget.type, name, suggests, "параметры типа: describe(\"" + widget.type + "\")");
             r.next.push_back({"describe(\"" + widget.type + "\")", "параметры типа виджета"});
             return r;
         }
         const std::string text = valueText(it.value());
+        if (auto bad = checkParamText(widget.type, *pdef, text, &def.graphics); bad.has_value()) return *bad;
         std::string error;
         if (!widget.setFromText(name, text, catalog, &def.graphics, &error)) {
-            return badValue(widget.type, *pdef, text);
+            return badValue(widget.type, *pdef, text, &def.graphics);
         }
-    }
-    return std::nullopt;
-}
-
-/// Checks a parameter text against the catalogue before anything changes.
-inline std::optional<CommandResult> checkParamText(const std::string& widgetType, const catalog::ParamDef& def,
-                                                    const std::string& text)
-{
-    if (def.enumeratorCount > 0) {
-        if (!enumeratorValue(def, text).has_value() && !parseInteger(text).has_value()) return badValue(widgetType, def, text);
-        return std::nullopt;
-    }
-    switch (def.type) {
-    case catalog::WireType::Bool:
-        if (!parseBool(text).has_value()) return badValue(widgetType, def, text);
-        break;
-    case catalog::WireType::UChar: case catalog::WireType::Char:
-    case catalog::WireType::Short: case catalog::WireType::UShort:
-    case catalog::WireType::Long: case catalog::WireType::ULong:
-    case catalog::WireType::LongLong:
-        if (!parseInteger(text).has_value()) return badValue(widgetType, def, text);
-        break;
-    case catalog::WireType::Float:
-        if (!parseReal(text).has_value()) return badValue(widgetType, def, text);
-        break;
-    default: break;
     }
     return std::nullopt;
 }
@@ -432,7 +916,7 @@ inline std::string base64Encode(const std::string& bytes)
         out.push_back('=');
         out.push_back('=');
     } else if (i + 2 == bytes.size()) {
-        const std::uint32_t n = (static_cast<std::uint8_t>(bytes[i]) << 16) | (static_cast<std::uint8_t>(bytes[i + 1]) << 8);
+        const std::uint32_t n = (static_cast<std::uint8_t>(bytes[i]) << 16) | static_cast<std::uint8_t>(bytes[i + 1]) << 8;
         out.push_back(kBase64[(n >> 18) & 63]);
         out.push_back(kBase64[(n >> 12) & 63]);
         out.push_back(kBase64[(n >> 6) & 63]);

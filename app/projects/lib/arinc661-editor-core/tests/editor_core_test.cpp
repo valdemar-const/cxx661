@@ -102,7 +102,15 @@ TEST_F(EditorCoreTest, EveryCommandDescribesItself)
     for (const CommandSpec* spec : registry.all()) {
         EXPECT_FALSE(spec->summary.empty()) << spec->name;
         EXPECT_FALSE(spec->example.empty()) << spec->name;
-        EXPECT_TRUE(spec->example.starts_with(spec->name)) << spec->name << ": " << spec->example;
+        // `goto` is a Lua keyword: its calls go through history["goto"]
+        const std::string prefix = spec->name == "history.goto" || spec->name == "goto" ? "history[\"goto\"]" : spec->name;
+        // an example either is the call, or creates the widget it needs first (local b = widget.add{...})
+        EXPECT_TRUE(spec->example.starts_with(prefix) || spec->example.starts_with("local ")) << spec->name << ": " << spec->example;
+        if (spec->name != "history.goto" && spec->name != "goto") {
+            EXPECT_NE(spec->example.find(spec->name), std::string::npos) << spec->name << ": " << spec->example;
+        }
+        EXPECT_FALSE(spec->example.find("layer=1") != std::string::npos) << spec->name << ": " << spec->example; // the shown layer is taken
+        EXPECT_FALSE(spec->result.empty()) << spec->name; // describe() lists the keys of data
         for (const ParamSpec& p : spec->params) EXPECT_FALSE(p.description.empty()) << spec->name << "." << p.name;
     }
 }
@@ -647,4 +655,333 @@ TEST(Settings, DefaultFileIsWellFormed)
     EXPECT_FALSE(AppSettings::defaultPath().empty());
     std::error_code ec2;
     fs::remove(file, ec2);
+}
+
+// ---------------------------------------------------------------------------
+// describe: the keys of data, the graphics tables
+// ---------------------------------------------------------------------------
+
+TEST_F(EditorCoreTest, DescribeListsTheKeysOfData)
+{
+    CommandResult r = ok("describe", object({{"name", "layers.list"}}));
+    ASSERT_TRUE(at(r.value, "data").is_array());
+    ASSERT_EQ(at(r.value, "data").size(), 2u);
+    EXPECT_EQ(at(r.value, "data").at(0), object({{"name", "document"}, {"type", "string"}, {"description", "имя DF"}}));
+    EXPECT_EQ(at(at(r.value, "data").at(1), "name"), "layers");
+    EXPECT_EQ(at(at(r.value, "data").at(1), "type"), "array");
+    EXPECT_EQ(r.message, "Слои DF") << r.message; // the summary of the command
+    // every command declares its keys with a known type
+    for (const CommandSpec* spec : registry.all()) {
+        ASSERT_FALSE(spec->result.empty()) << spec->name;
+        for (const ResultKey& k : spec->result) {
+            EXPECT_TRUE(k.type == "array" || k.type == "object" || k.type == "string" || k.type == "integer" || k.type == "number" ||
+                        k.type == "boolean" || k.type == "null")
+                    << spec->name << "." << k.name << ": " << k.type;
+            EXPECT_FALSE(k.description.empty()) << spec->name << "." << k.name;
+        }
+    }
+}
+
+TEST_F(EditorCoreTest, GraphicsTablesAreDescribedAndListed)
+{
+    // the definition of the test has no graphics file: the defaults of the toolkit
+    definition.graphics.applyDefaults();
+    CommandResult r = ok("describe", object({{"name", "colors"}}));
+    EXPECT_EQ(at(r.value, "kind"), "table");
+    EXPECT_GE(at(r.value, "count").get<int>(), 8);
+    EXPECT_TRUE(jsonContains(at(r.value, "entries"), "name", "red"));
+    EXPECT_NE(r.message.find("Цвета"), std::string::npos) << r.message;
+
+    r = ok("describe", object({{"name", "colors.red"}}));
+    EXPECT_EQ(at(r.value, "kind"), "table_entry");
+    EXPECT_EQ(at(r.value, "index"), 4);
+    EXPECT_EQ(at(r.value, "rgb"), (JsonArray{255, 0, 0}));
+
+    r = ok("describe", object({{"name", "colors.redd"}}));
+    EXPECT_EQ(r.ok, true); // the table is described, the close names suggested
+    EXPECT_TRUE(contains(r.suggests, "red")) << joinNames(r.suggests);
+
+    for (const char* table : {"fonts", "line_styles", "clippings", "blinkings", "frequencies"}) {
+        r = ok("describe", object({{"name", table}}));
+        EXPECT_EQ(at(r.value, "kind"), "table") << table;
+    }
+    EXPECT_TRUE(at(ok("describe", object({{"name", "fonts"}})).value, "entries").size() >= 1u);
+    EXPECT_TRUE(at(ok("describe", object({{"name", "line_styles"}})).value, "entries").size() >= 1u);
+
+    r = ok("graphics.colors");
+    EXPECT_EQ(at(r.value, "table"), "colors");
+    EXPECT_TRUE(at(r.value, "entries").size() >= 8u);
+    r = ok("graphics.colors", object({{"name", "blue"}}));
+    ASSERT_EQ(at(r.value, "entries").size(), 1u);
+    EXPECT_EQ(at(at(r.value, "entries").at(0), "index"), 9);
+    r = ok("graphics.fonts");
+    EXPECT_TRUE(at(r.value, "entries").size() >= 1u);
+    r = ok("graphics.line_styles");
+    EXPECT_EQ(at(r.value, "entries").size(), 1u);
+    r = ok("graphics.colors", object({{"name", "gren"}}));
+    EXPECT_TRUE(contains(r.suggests, "green")) << joinNames(r.suggests);
+    EXPECT_NE(r.message.find("возможно"), std::string::npos);
+    r = ok("describe");
+    EXPECT_TRUE(at(r.value, "graphics_tables").size() == 6u);
+}
+
+TEST_F(EditorCoreTest, ColoursFontsAndLineStylesByNameOrIndex)
+{
+    definition.graphics.applyDefaults();
+    // the interactive widgets of supplement 6 take their colours from the style set; the graphic primitives have ColorIndex
+    ok("df.new");
+    CommandResult r = ok("widget.add", object({{"layer", 1}, {"type", "A661_GP_RECTANGLE"}}));
+    const WidgetId id = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    const std::string ref = "layer=1, widget=" + std::to_string(id);
+
+    // by name: the DF keeps the name, the answer tells the index too
+    r = ok("param.set", object({{"layer", 1}, {"widget", id}, {"name", "ColorIndex"}, {"value", "red"}}));
+    EXPECT_EQ(at(r.value, "raw"), "red");
+    EXPECT_EQ(at(at(r.value, "resolved"), "index"), 4);
+    EXPECT_EQ(at(at(r.value, "resolved"), "name"), "red");
+    EXPECT_EQ(at(at(r.value, "resolved"), "rgb"), (JsonArray{255, 0, 0}));
+    EXPECT_NE(r.message.find("4"), std::string::npos) << r.message;
+
+    // by index: the answer tells the name
+    r = ok("param.set", object({{"layer", 1}, {"widget", id}, {"name", "ColorIndex"}, {"value", 9}}));
+    EXPECT_EQ(at(r.value, "raw"), "9");
+    EXPECT_EQ(at(at(r.value, "resolved"), "name"), "blue");
+    EXPECT_EQ(session->widget(1, id)->colorIndex(), 9);
+
+    r = ok("param.get", object({{"layer", 1}, {"widget", id}, {"name", "ColorIndex"}}));
+    EXPECT_EQ(at(at(r.value, "resolved"), "index"), 9);
+    EXPECT_EQ(at(at(r.value, "resolved"), "name"), "blue");
+
+    // params.list returns both forms
+    r = ok("params.list", object({{"layer", 1}, {"widget", id}}));
+    bool found = false;
+    for (const Value& p : at(r.value, "params")) {
+        if (at(p, "name") == "ColorIndex") {
+            found = true;
+            EXPECT_EQ(at(p, "value"), 9);
+            EXPECT_EQ(at(at(p, "resolved"), "name"), "blue");
+            EXPECT_EQ(at(at(p, "resolved"), "rgb"), (JsonArray{0, 0, 255}));
+            EXPECT_NE(at(p, "table").get<std::string>().find("colors"), std::string::npos);
+        }
+        if (at(p, "name") == "FillIndex") EXPECT_TRUE(p.contains("resolved"));
+    }
+    EXPECT_TRUE(found);
+    r = ok("widget.get", object({{"layer", 1}, {"widget", id}}));
+    for (const Value& p : at(r.value, "params")) {
+        if (at(p, "name") == "ColorIndex") EXPECT_EQ(at(at(p, "resolved"), "name"), "blue");
+    }
+
+    // a font by name
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_LABEL"}}));
+    Widget* label = nullptr;
+    session->layer(1)->walkWidgets([&](Widget& w) {
+        if (w.type == "A661_LABEL") label = &w;
+        return true;
+    });
+    ASSERT_NE(label, nullptr);
+    r = ok("param.set", object({{"layer", 1}, {"widget", label->id}, {"name", "Font"}, {"value", "default"}}));
+    EXPECT_EQ(at(at(r.value, "resolved"), "index"), 30);
+
+    // the initial parameters of a new widget take a name too
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_GP_RECTANGLE"}, {"params", object({{"ColorIndex", "yellow"}})}}));
+    const WidgetId second = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    EXPECT_EQ(session->widget(1, second)->colorIndex(), 5);
+
+    // an unknown name: the close names of the table are suggested
+    r = fail("param.set", object({{"layer", 1}, {"widget", id}, {"name", "ColorIndex"}, {"value", "yelow"}}), "BAD_VALUE");
+    EXPECT_TRUE(contains(r.suggests, "yellow")) << joinNames(r.suggests);
+    EXPECT_NE(r.hint.find("colors"), std::string::npos);
+    EXPECT_EQ(session->widget(1, id)->colorIndex(), 9); // nothing changed
+    r = fail("widget.add", object({{"layer", 1}, {"type", "A661_GP_RECTANGLE"}, {"params", object({{"ColorIndex", "blu"}})}}), "BAD_VALUE");
+    EXPECT_TRUE(contains(r.suggests, "blue")) << joinNames(r.suggests);
+    // an index outside the table
+    r = fail("param.set", object({{"layer", 1}, {"widget", id}, {"name", "ColorIndex"}, {"value", 42}}), "BAD_VALUE");
+    EXPECT_NE(r.hint.find("colors"), std::string::npos);
+    (void)ref;
+}
+
+// ---------------------------------------------------------------------------
+// warnings
+// ---------------------------------------------------------------------------
+
+TEST_F(EditorCoreTest, ArgumentsThatDidNotApplyComeInWarnings)
+{
+    ok("df.new");
+    // A661_GP_LINE has no PosX/PosY: x and y do not apply
+    CommandResult r = ok("widget.add", object({{"layer", 1}, {"type", "A661_GP_LINE"}, {"x", 100}, {"y", 200}}));
+    ASSERT_EQ(r.warnings.size(), 2u);
+    EXPECT_EQ(r.warnings[0].param, "x");
+    EXPECT_EQ(r.warnings[0].correct, "PosXStart");
+    EXPECT_EQ(r.warnings[1].param, "y");
+    EXPECT_EQ(r.warnings[1].correct, "PosYStart");
+    EXPECT_NE(r.warnings[0].message.find("A661_GP_LINE"), std::string::npos);
+    const Value json = r.toJson();
+    ASSERT_TRUE(at(json, "warnings").is_array());
+    EXPECT_EQ(at(at(json, "warnings").at(0), "param"), "x");
+    EXPECT_EQ(at(at(json, "warnings").at(0), "correct"), "PosXStart");
+
+    // a widget with PosX: no warning
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}, {"x", 100}, {"y", 200}}));
+    EXPECT_TRUE(r.warnings.empty());
+    // move of a line: x/y do not apply
+    const WidgetId line = session->layer(1)->widgets.front().id;
+    Widget* found = nullptr;
+    for (Layer* layer : session->layers(*session->current())) {
+        layer->walkWidgets([&](Widget& w) {
+            if (w.type == "A661_GP_LINE") found = &w;
+            return found == nullptr;
+        });
+    }
+    ASSERT_NE(found, nullptr);
+    r = ok("widget.move", object({{"layer", 1}, {"widget", found->id}, {"x", 300}}));
+    ASSERT_EQ(r.warnings.size(), 1u);
+    EXPECT_EQ(r.warnings[0].param, "x");
+    (void)line;
+}
+
+// ---------------------------------------------------------------------------
+// rollback of a script run (session level)
+// ---------------------------------------------------------------------------
+
+TEST_F(EditorCoreTest, RollbackScriptTakesBackEverythingAndKeepsTheHistoryWhole)
+{
+    const WidgetId button = newDfWithButton(); // entry 0
+    Document& doc = *session->current();
+    ASSERT_EQ(doc.history.size(), 1u);
+
+    // a run that changes the document, then "fails"
+    session->beginScript("x = 1", 1);
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_PANEL"}}));
+    ok("param.set", object({{"layer", 1}, {"widget", button}, {"name", "LabelString"}, {"value", "X"}}));
+    ok("layer.add", object({{"name", "Temp"}}));
+    EXPECT_EQ(doc.history.size(), 1u); // nothing in the history yet
+    EXPECT_EQ(session->appliedCommands(), (std::vector<std::string>{"widget.add", "param.set", "layer.add"}));
+    const std::size_t restored = session->rollbackScript(1);
+    EXPECT_EQ(restored, 1u);
+    EXPECT_EQ(session->layer(1)->widgets.size(), 2u); // the panel of the layer and the button
+    EXPECT_EQ(session->widget(1, button)->find("LabelString")->raw, "TEXT");
+    EXPECT_EQ(session->layer(2), nullptr);
+    EXPECT_EQ(doc.history.size(), 1u);
+    EXPECT_FALSE(session->inScript());
+
+    // a run with an undo inside: the redo branch comes back whole
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_PANEL"}})); // entry 1
+    ASSERT_EQ(doc.history.size(), 2u);
+    session->beginScript("y = 1", 2);
+    ok("undo"); // back to entry 0
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_CHECK_BUTTON"}})); // entry 1 replaces the redo branch
+    EXPECT_EQ(doc.history.size(), 2u);
+    session->rollbackScript(2);
+    ASSERT_EQ(doc.history.size(), 2u);
+    EXPECT_EQ(doc.history.entries()[1].description.find("A661_PANEL") != std::string::npos, true);
+    EXPECT_EQ(doc.history.position(), 2); // as before the run
+    EXPECT_TRUE(session->widget(1, button) != nullptr);
+    EXPECT_EQ(session->layer(1)->widgets.size(), 3u); // the panel of the layer, the button, the panel of entry 1
+    EXPECT_FALSE(doc.history.canRedo());
+
+    // the end of a good run commits one entry
+    session->beginScript("z = 1", 3);
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_PANEL"}}));
+    session->endScript();
+    ASSERT_EQ(doc.history.size(), 3u);
+    EXPECT_EQ(doc.history.entries()[2].run, 3);
+    EXPECT_EQ(doc.history.entriesOfRun(3), (std::vector<std::ptrdiff_t>{2}));
+}
+
+// ---------------------------------------------------------------------------
+// a parameter the widget type has not
+// ---------------------------------------------------------------------------
+
+TEST_F(EditorCoreTest, AMissingParameterNamesTheTypesThatHaveIt)
+{
+    definition.graphics.applyDefaults();
+    ok("df.new");
+    CommandResult r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}}));
+    const WidgetId button = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+
+    // a button has no ColorIndex: the answer names the types that have it and shows a call that works
+    r = fail("param.set", object({{"layer", 1}, {"widget", button}, {"name", "ColorIndex"}, {"value", "red"}}), "NOT_FOUND");
+    EXPECT_NE(r.message.find("A661_GP_RECTANGLE"), std::string::npos) << r.message;
+    EXPECT_NE(r.hint.find("describe(\"A661_GP_RECTANGLE.ColorIndex\")"), std::string::npos) << r.hint;
+    bool working = false;
+    for (const Hint& n : r.next) {
+        // no dead end: nothing sends back to the parameter of the button
+        EXPECT_EQ(n.call.find("A661_PUSH_BUTTON.ColorIndex"), std::string::npos) << n.call;
+        if (n.call.find("widget.add{type=\"A661_GP_RECTANGLE\"}") != std::string::npos) working = true;
+    }
+    EXPECT_TRUE(working) << r.next.size();
+    EXPECT_EQ(session->widget(1, button)->find("ColorIndex"), nullptr); // nothing changed
+
+    // the same answer from param.get, from the params of widget.add and from describe()
+    r = fail("param.get", object({{"layer", 1}, {"widget", button}, {"name", "ColorIndex"}}), "NOT_FOUND");
+    EXPECT_NE(r.hint.find("A661_GP_RECTANGLE"), std::string::npos) << r.hint;
+    r = fail("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}, {"params", object({{"Font", "t1"}})}}), "NOT_FOUND");
+    EXPECT_NE(r.message.find("A661_LABEL"), std::string::npos) << r.message;
+    EXPECT_EQ(session->layer(1)->widgets.size(), 2u); // the panel of the layer and the button
+    r = fail("describe", object({{"name", "A661_PUSH_BUTTON.ColorIndex"}}), "NOT_FOUND");
+    EXPECT_NE(r.hint.find("A661_GP_RECTANGLE"), std::string::npos) << r.hint;
+    EXPECT_NE(r.message.find("ColorIndex"), std::string::npos) << r.message;
+
+    // a parameter nobody has: the parameters of the type are suggested, nothing about other types
+    r = fail("param.set", object({{"layer", 1}, {"widget", button}, {"name", "LabelStrng"}, {"value", "x"}}), "NOT_FOUND");
+    EXPECT_TRUE(contains(r.suggests, "LabelString")) << joinNames(r.suggests);
+    EXPECT_EQ(r.message.find("параметр есть у"), std::string::npos) << r.message;
+
+    // a parameter name without a widget type: described over the types that have it
+    r = ok("describe", object({{"name", "StyleSet"}}));
+    EXPECT_EQ(at(r.value, "kind"), "param");
+    EXPECT_EQ(at(r.value, "name"), "StyleSet");
+    EXPECT_TRUE(at(r.value, "widget_count").get<std::int64_t>() > 10);
+    EXPECT_TRUE(at(r.value, "widgets").size() >= 2u);
+    EXPECT_NE(r.message.find("StyleSet"), std::string::npos) << r.message;
+    EXPECT_NE(stringOr(r.value, "example", "").find("param.set"), std::string::npos);
+    EXPECT_EQ(r.next.size(), 2u);
+    r = ok("describe", object({{"name", "ColorIndex"}}));
+    EXPECT_EQ(at(r.value, "kind"), "param");
+    EXPECT_NE(at(r.value, "table").get<std::string>().find("colors"), std::string::npos);
+    EXPECT_EQ(r.next.size(), 3u);
+    // the example shows a graphic primitive, not the first type of the standard (a symbol)
+    EXPECT_NE(stringOr(r.value, "example", "").find("A661_GP_RECTANGLE"), std::string::npos) << stringOr(r.value, "example", "");
+    EXPECT_EQ(at(r.value, "widget"), "A661_GP_RECTANGLE");
+    // the names of commands, tables and widget types keep their meaning
+    EXPECT_EQ(at(ok("describe", object({{"name", "colors"}})).value, "kind"), "table");
+    EXPECT_EQ(at(ok("describe", object({{"name", "A661_PUSH_BUTTON"}})).value, "kind"), "widget");
+    EXPECT_EQ(at(ok("describe", object({{"name", "param.set"}})).value, "kind"), "command");
+}
+
+TEST_F(EditorCoreTest, GraphicsTableExamplesUseAWidgetThatHasTheParameter)
+{
+    definition.graphics.applyDefaults();
+    ok("df.new");
+    // a new DF holds one panel: the example creates a widget that has the parameter
+    CommandResult r = ok("describe", object({{"name", "colors.red"}}));
+    std::string example = stringOr(r.value, "example", "");
+    EXPECT_NE(example.find("widget.add{type=\"A661_GP_RECTANGLE\"}"), std::string::npos) << example;
+    EXPECT_NE(example.find("value=\"red\""), std::string::npos) << example;
+    EXPECT_EQ(r.next.front().call, example);
+    EXPECT_EQ(at(r.value, "param"), "ColorIndex");
+    // the call runs: a rectangle appears with the colour
+    ok("widget.add", object({{"layer", 1}, {"type", "A661_GP_RECTANGLE"}}));
+    r = ok("describe", object({{"name", "colors.blue"}}));
+    example = stringOr(r.value, "example", "");
+    EXPECT_NE(example.find("widget=" + std::to_string(session->layer(1)->widgets.back().id)), std::string::npos) << example;
+    EXPECT_NE(example.find("value=\"blue\""), std::string::npos) << example;
+    ASSERT_EQ(example, "param.set{widget=" + std::to_string(session->layer(1)->widgets.back().id) + ", name=\"ColorIndex\", value=\"blue\"}");
+    ok("param.set", object({{"layer", 1}, {"widget", session->layer(1)->widgets.back().id}, {"name", "ColorIndex"}, {"value", "blue"}}));
+    EXPECT_EQ(session->layer(1)->widgets.back().colorIndex(), 9);
+    // fonts and line styles the same way
+    r = ok("describe", object({{"name", "fonts"}}));
+    EXPECT_NE(stringOr(r.value, "example", "").find("Font"), std::string::npos);
+    // no widget parameter refers to the line styles (the catalogue has no LineStyleIndex): read only
+    r = ok("describe", object({{"name", "line_styles"}}));
+    EXPECT_EQ(stringOr(r.value, "example", "").find("param.set"), std::string::npos) << stringOr(r.value, "example", "");
+    EXPECT_NE(stringOr(r.value, "example", "").find("line_styles"), std::string::npos);
+    EXPECT_NE(r.next.front().why.find("по имени"), std::string::npos) << r.next.front().why;
+    r = ok("graphics.fonts", object({{"name", "default"}}));
+    std::string use;
+    for (const Hint& n : r.next) {
+        if (n.why == "использовать запись") use = n.call;
+    }
+    EXPECT_NE(use.find("value=\"default\""), std::string::npos) << use;
+    EXPECT_NE(use.find("A661_LABEL"), std::string::npos) << use;
 }

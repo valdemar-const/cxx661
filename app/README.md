@@ -12,9 +12,9 @@ C/C++ стек. В нём три программы. **Сервер** — сим
 | `projects/lib/arinc661-net` | TCP-сервер, UDP, TCP/UDP-клиенты, кадрирование сообщений | Boost.Asio |
 | `projects/lib/arinc661-gl` | **реентерабельный glad** (режим `MX`: указатели функций — поля структуры `GladGLContext`, не глобальные переменные), OpenGL 3.3 Core | glad 2.0.8 из кладовой cpm |
 | `projects/lib/arinc661-render` | отрисовка слоёв/виджетов в OpenGL 3.3 Core | glm, spdlog |
-| `projects/lib/arinc661-editor-core` | **слой команд** редактора: реестр команд над открытым DF (имя, параметры с типами, описание, пример), история изменений (undo/redo/goto, скрипт — одна запись), подсказки «возможно, вы имели в виду», настройки приложения (TOML) | nlohmann_json, rapidfuzz |
-| `projects/lib/arinc661-script` | **Lua внутри редактора**: каждая команда — Lua-функция с тем же именем; песочница без os/io/require/load/debug/package, лимиты инструкций, времени и памяти; команды уходят в основной поток через очередь | Lua 5.4.9 (официальный архив tar, свой рецепт), sol2 3.5.0 |
-| `projects/lib/arinc661-rpc` | **локальный сервер управления**: JSON-RPC 2.0 over HTTP на 127.0.0.1 (hello, help, describe, eval_script, screenshot и любая команда по имени) | Boost.Asio, nlohmann_json |
+| `projects/lib/arinc661-editor-core` | **слой команд** редактора: реестр команд над открытым DF (имя, параметры с типами, описание, пример, ключи `data`), история изменений (undo/redo/goto, скрипт — одна запись, отмена ошибочного запуска), таблицы графики (цвета, шрифты, стили линий), предупреждения, подсказки «возможно, вы имели в виду», настройки приложения (TOML) | nlohmann_json, rapidfuzz |
+| `projects/lib/arinc661-script` | **Lua внутри редактора**: каждая команда — Lua-функция с тем же именем; песочница без os/io/require/load/debug/package, лимиты инструкций (точный счётчик), времени и памяти; команды уходят в основной поток через очередь, таймаут отвечает ошибкой с подсказкой | Lua 5.4.9 (официальный архив tar, свой рецепт), sol2 3.5.0 |
+| `projects/lib/arinc661-rpc` | **локальный сервер управления**: JSON-RPC 2.0 over HTTP на 127.0.0.1 (hello, help, describe, eval_script с keep_changes, screenshot с rect/scale и любая команда по имени) | Boost.Asio, nlohmann_json |
 | `projects/lib/arinc661-ui-wx` | окна, панели, область рисования `wxGLCanvas`, растеризация текста и картинок через wxWidgets; панели History и Console, диалог настроек | wxWidgets 3.3.4 |
 | `projects/bin/j661-server`, `j661-client`, `j661-editor` | тонкие `main.cpp`: конфигурация → окно | — |
 
@@ -182,23 +182,50 @@ Lua-скрипты и агенты — MCP-шим и `curl` — использу
 
 ### 1. Команды (`arinc661-editor-core`)
 
-У каждой команды есть имя, параметры с типами, краткое описание и пример. Каталог виджетов
-задаёт допустимые значения (тип, перечислители `A661_*`, диапазон supplement). Разделы:
-`df` (new, open, save, close, list, current, validate), `layers` (list, get, add, set, delete),
-`widgets` (list, tree, get, add, move, delete, rename), `params` (list, get, set),
-`history` (list, goto, а также `undo`, `redo`, псевдоним `goto`), `help` (hello, help,
-describe), `screenshot`. Команда без аргументов отвечает своим описанием вместо ошибки.
+У каждой команды есть имя, параметры с типами, краткое описание, пример и список ключей `data`
+ответа. Каталог виджетов задаёт допустимые значения (тип, перечислители `A661_*`, диапазон
+supplement). Разделы: `df` (new, open, save, close, list, current, validate), `layers` (list, get,
+add, set, delete), `widgets` (list, tree), `widget` (get, add, move, delete, rename), `params`
+(list, get, set), `graphics` (colors, fonts, line_styles, clippings, blinkings, frequencies),
+`history` (list, goto, а также `undo`, `redo`, псевдоним `goto`), `help` (hello, help, describe),
+`screenshot`. Команда без аргументов отвечает своим описанием вместо ошибки.
+
+Если `layer` не задан, команда берёт слой холста (`data.shown_layer` из `df.current{}`). Поэтому
+примеры работают и на `sampleFiles/ARINC_WidgetSet1.xml` (слой 56), и на пустом `df.new{}`. Слой
+нового DF получает свободный номер (1, если редактор ещё не открывал других DF):
+
+```lua
+df.open{path="sampleFiles/ARINC_WidgetSet1.xml"}
+layers.list{}
+widgets.tree{}                                   -- дерево виджетов показанного слоя
+local b = widget.add{type="A661_PUSH_BUTTON"}    -- кнопка в показанный слой
+param.set{widget=b.data.id, name="LabelString", value="Привет"}
+screenshot{}                                      -- снимок показанного слоя
+undo()
+```
+
+Команда `widget.get` читает виджет. Группа `widgets` объединяет только `widgets.list` и `widgets.tree`.
 
 ### 2. История
 
 Каждое изменение DF — запись: время, имя команды, понятное описание («виджет 25 переехал в слой 3»),
 параметры, состояния до/после. `undo()` и `redo()` работают с одной записью, `undo{n=3}` — с
-несколькими. `history.goto{index=i}` ведёт к любой записи. `history.list` — список с индексами
+несколькими. `history["goto"]{index=i}` ведёт к любой записи. `history.list` — список с индексами
 и текущей позицией.
 
 Один запуск скрипта — одна запись; undo отменяет её целиком. Сохранение — тоже запись (видно,
-где файл сохранился). После открытия другого файла история начинается заново. Панель **History** показывает записи, текущую позицию (▶) и то, что вернёт redo (бледным цветом).
-Клик по строке ведёт к записи. Undo/Redo в меню и на панели инструментов работают через эту же историю.
+где файл сохранился). После открытия другого файла история начинается заново. Панель **History**
+показывает записи, текущую позицию (▶) и то, что вернёт redo (бледным цветом). Клик по строке ведёт
+к записи. Undo/Redo в меню и на панели инструментов работают через эту же историю.
+
+**Редактор откатывает ошибочный запуск.** Если скрипт остановился с ошибкой, редактор убирает все
+его правки. История остаётся целой. Ответ несёт `rolled_back: true` и `undone` — список команд,
+которые успели изменить DF. Ветка redo тоже встаёт на место.
+
+Параметр `keep_changes=true` команды `eval_script` оставляет правки. Тогда ответ называет
+`history_entry`, перечисляет `kept` и подсказывает «undo() вернёт всё». DF, который скрипт создал
+через `df.new`, остаётся открытым. Запись о сохранении (`df.save`) тоже остаётся: файл на диске уже
+новый, поэтому у DF стоит отметка об изменении.
 
 ### 3. Lua (`arinc661-script`)
 
@@ -206,49 +233,78 @@ describe), `screenshot`. Команда без аргументов отвеча
 Lua 5.4. `state_view` открывает только нужные стандартные библиотеки и позволяет задать свой
 аллокатор памяти. LuaBridge и selene не дают ничего сверх этого.
 
-Каждая команда реестра —
-Lua-функция с тем же именем: `widget.add{layer=1, type="A661_PUSH_BUTTON"}`,
+Каждая команда реестра — Lua-функция с тем же именем: `widget.add{type="A661_PUSH_BUTTON"}`,
 `describe("A661_PUSH_BUTTON")`, `history.list()`. Песочница: без `os`, `io`, `require`, `load`,
-`debug`, `package` (их кода нет даже в библиотеке). Лимиты инструкций (`lua_sethook`), времени и
-памяти задают в `[script]`. Скрипт не трогает GUI: он идёт в основном потоке через очередь событий,
-а сам работает в рабочем потоке. `print` и ошибки (файл, строка, текст) попадают в лог выполнения.
-В Lua `goto` — ключевое слово языка: пишите `history["goto"]{index=0}` или `_G["goto"]{index=0}`.
+`debug`, `package` (их кода нет даже в библиотеке). Лимиты инструкций (`lua_sethook`, счётчик
+считает каждую инструкцию), времени и памяти задают в `[script]`; ответ `eval_script` несёт
+`instructions` и `instruction_limit`. Скрипт не трогает GUI: он идёт в основном потоке через очередь
+событий, а сам работает в рабочем потоке. `print`, ошибки и предупреждения попадают в лог
+выполнения. В Lua `goto` — ключевое слово языка: пишите `history["goto"]{index=0}`.
+
+Модальное окно может занять основной поток дольше, чем `call_timeout_ms`. Тогда команда отвечает
+кодом `TIMEOUT` с подписью и подсказкой, а не пустым значением. Задачи, которые поток выполнит
+позже, держат свои копии данных: поздний ответ ничего не портит.
 
 ### 4. Сервер (`arinc661-rpc`)
 
 JSON-RPC 2.0 over HTTP на `127.0.0.1` (Boost.Asio, nlohmann_json). Если порт занят, сервер
 берёт следующий из `fallback_ports`. Методы: `hello`, `help {topic}`, `describe {name}`,
-`eval_script {source}`, `screenshot {layer, rect, scale}`, а также любая команда реестра по
-имени (`widget.add` ...). Запросы обрабатывает поток GUI (через очередь); ответ идёт после выполнения.
+`eval_script {source, name?, keep_changes?}`, `screenshot {layer?, rect?, scale?}`, а также любая
+команда реестра по имени (`widget.add` ...). Запросы обрабатывает поток GUI (через очередь); ответ
+идёт после выполнения.
 
 ```sh
 curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
      -d '{"jsonrpc":"2.0","id":1,"method":"hello"}'
 curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
-     -d '{"jsonrpc":"2.0","id":2,"method":"eval_script","params":{"source":"df.new()\nlocal r = widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}\nreturn r.data.id"}}'
+     -d '{"jsonrpc":"2.0","id":2,"method":"eval_script","params":{"source":"local r = widget.add{type=\"A661_PUSH_BUTTON\"}\nreturn r.data.id"}}'
+curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","id":3,"method":"screenshot","params":{"rect":[0,0,4000,2500],"scale":0.3}}' | head -c 300
 ```
 
-### 5. Навигация по подсказкам
+**Снимок.** `screenshot{rect=[x, y, w, h], scale}` рисует прямоугольник слоя вне экрана в картинку
+ровно `w·scale × h·scale` пикселей (например, `[0, 0, 4000, 2500]` при `scale=0.3` — 1200 × 750);
+пиксели — содержимое прямоугольника. Без `rect` — весь слой, без `scale` — натуральный размер
+холста. Если прямоугольник выходит за границы слоя, редактор обрезает его. Слишком большой
+масштаб редактор уменьшает. Оба случая приходят в `warnings`.
 
-Любой метод с пустыми или без аргументов отвечает обзором. У каждой ошибки есть `code`,
-`message` (что произошло), `hint` (что вызвать дальше), `suggest` («возможно, вы имели в виду» —
-до 3 имён по нечёткому совпадению команд, виджетов и параметров) и `next` (1–2 вероятных
-следующих вызова; после изменения DF — `undo()`). Ошибка типа параметра перечисляет допустимые
-значения или команду, которая их вернёт. Данные для подсказок дают реестр и каталог, отдельных текстов нет:
+Если `scale` задан явно, шрифт растёт как физический размер (10000 единиц = 100 мм = 378 px при
+96 dpi). Редактор подгоняет его под ширину надписи. Сетка и выделение в снимок не входят.
+Ответ: `width`, `height`, `rect` (снятый прямоугольник), `scale`, `png_base64`, `data_uri`.
 
-```json
-{"ok":false,"code":"NOT_FOUND","message":"типа виджета 'A661_POP_BUTON' нет в каталоге (supplement 6); возможно, вы имели в виду A661_PUSH_BUTTON",
- "hint":"перечень виджетов: widgets.list{filter=\"A661_POP_BUTON\"}","suggest":["A661_PUSH_BUTTON"],
- "next":[{"call":"widgets.list{filter=\"A661_POP_BUTON\"}","why":"перечень виджетов"}]}
-```
+### 5. Графика: цвета, шрифты, стили линий
+
+Таблицы `DefGraphics.xml` доступны агенту: `describe("colors")`, `describe("fonts")`,
+`describe("line_styles")` (также `clippings`, `blinkings`, `frequencies`) и команды
+`graphics.colors{}`, `graphics.fonts{}`, `graphics.line_styles{}` с фильтром `name`. Запись цвета:
+`index`, `name`, `rgb`, `hex`. `describe("colors.red")` описывает одну запись.
+
+`param.set`, `widget.add` (через `params`) принимают и имя, и индекс: `value="red"` или `value=4`.
+Ответ `param.set` называет оба значения в `resolved` (`index`, `name`, `rgb`); `params.list`,
+`param.get` и `widget.get` возвращают то же для каждого параметра-ссылки. Неизвестное имя —
+ошибка `BAD_VALUE` с ближайшими именами таблицы. У интерактивных виджетов supplement 6 нет
+`ColorIndex` (их вид задаёт StyleSet); параметр есть у графических примитивов (`A661_GP_RECTANGLE`,
+`A661_GP_LINE`, ...). StyleSet остаётся числом: таблицы стилей в `DefGraphics.xml` нет.
+
+Примеры и `next` таблиц графики указывают на виджет с нужным параметром. Это виджет слоя холста
+(`param.set{widget=55, name="Font", value="default"}`) или новый виджет нужного типа
+(`local w = widget.add{type="A661_GP_RECTANGLE"}` ...). В каталоге supplement 6 у стилей линий нет
+параметра виджета. Поэтому `describe("line_styles")` говорит прямо: таблицу читают, но ни один
+параметр её не использует. Ответ предлагает `graphics.line_styles{name="dotted"}`.
+
+Параметр можно описать и без типа виджета: `describe("StyleSet")`, `describe("PosX")`,
+`describe("ColorIndex")`. Ответ даёт описание параметра, число типов с ним и первые типы
+(`data.widgets`, `data.widget_count`). Пример берёт простой тип (для `ColorIndex` —
+`A661_GP_RECTANGLE`).
 
 ### 6. MCP-шим (`tools/mcp-shim/mcp_shim.py`)
 
 Это один Python-скрипт без зависимостей, кроме стандартной библиотеки. Он говорит по MCP через
-stdio и передаёт все вызовы на порт редактора. Инструменты: `eval_script`, `help`, `describe`,
-`screenshot` (ответ — текст JSON и картинка PNG). В `initialize` он возвращает то же приветствие
-в поле `instructions`. Адрес задают аргументом `--port`/`--url` или переменной
-`J661_RPC_URL`/`J661_PORT` (по умолчанию `http://127.0.0.1:8661`). Токен — `--token`/`J661_TOKEN`.
+stdio и передаёт все вызовы на порт редактора. Инструменты: `eval_script` (`source`, `name?`,
+`keep_changes?`), `help`, `describe`, `screenshot` (`layer`, `rect`, `scale`; ответ — текст JSON и
+картинка PNG). В `initialize` он возвращает то же приветствие в поле `instructions`. Адрес задают
+аргументом `--port`/`--url` или переменной `J661_RPC_URL`/`J661_PORT` (по умолчанию
+`http://127.0.0.1:8661`). Токен — `--token`/`J661_TOKEN`.
 
 Подключение к opencode (кнопка «Copy MCP config» в Edit → Settings копирует готовую запись):
 
@@ -276,13 +332,158 @@ opencode mcp list
 
 Проверка без агента: `python3 tools/mcp-shim/mcp_shim.py --hello`.
 
-### 7. Консоль
+### 7. Ответы и подсказки
+
+Каждый ответ объясняет, что произошло, и ведёт к следующему шагу. Успех: `{ok: true, data,
+message, warnings?, next}`. Ошибка: `{ok: false, code, message, hint, suggest?, next?}`. Те же
+поля у ошибки интерпретатора Lua, у таймаута и у лимита. `suggest` — «возможно, вы имели в виду»
+(до 3 имён по нечёткому совпадению: команды, группы, виджеты, параметры, ключи таблицы). `next` —
+1–2 вероятных вызова. `describe("команда")` перечисляет ключи `data` и их типы (`data: [{name,
+type, description, optional?}]`), `describe()` без аргумента — обзор разделов.
+
+Ошибка команды — опечатка в типе виджета:
+
+```json
+{"ok":false,"code":"NOT_FOUND",
+ "message":"типа виджета 'A661_POP_BUTON' нет в каталоге (supplement 6); возможно, вы имели в виду A661_PUSH_BUTTON, A661_POP_UP_MENU_BUTTON или A661_TOGGLE_BUTTON",
+ "hint":"перечень виджетов: widgets.list{filter=\"A661_POP_BUTON\"}",
+ "suggest":["A661_PUSH_BUTTON","A661_POP_UP_MENU_BUTTON","A661_TOGGLE_BUTTON"],
+ "next":[{"call":"widgets.list{filter=\"A661_POP_BUTON\"}","why":"перечень виджетов"},
+         {"call":"describe(\"A661_PUSH_BUTTON\")","why":"пример описания типа"}]}
+```
+
+Ошибка Lua — несуществующее поле группы (`widgets.get` вместо `widget.get`):
+
+```json
+{"ok":false,"code":"RUNTIME","line":1,
+ "message":"[string \"script\"]:1: attempt to call a nil value (field 'get')\nstack traceback: ...",
+ "hint":"команды 'widgets.get' нет; у группы widgets есть: widgets.list, widgets.tree; возможно, вы имели в виду widget.get",
+ "suggest":["widget.get"],
+ "next":[{"call":"describe(\"widget.get\")","why":"параметры команды"}],
+ "rolled_back":false,"undone":[]}
+```
+
+Ошибка Lua — не тот ключ таблицы. Lua не считает ошибкой чтение ключа, которого нет в таблице. Поэтому
+такое чтение приходит предупреждением. Если nil дальше используют, ошибка называет ключ и
+перечисляет остальные:
+
+```json
+{"ok":true,"data":{},"warnings":[{"param":"layer",
+ "message":"у таблицы (результат df.current) нет ключа 'layer'; ключи: name, file, layers, shown_layer, modified, new, history",
+ "correct":"name","suggest":["layers"]}],"message":"скрипт выполнен: DF не изменён"}
+```
+
+```json
+{"ok":false,"code":"RUNTIME","line":3,
+ "message":"[string \"script\"]:3: attempt to index a nil value (local 'x')\nstack traceback: ...",
+ "hint":"у таблицы (результат df.current) нет ключа 'layer' (строка 2); ключи: name, file, layers, shown_layer, ...",
+ "suggest":["layers"],
+ "next":[{"call":"describe(\"df.current\")","why":"ключи data команды"}]}
+```
+
+Неверное число аргументов у команды отвечает подписью; у функции стандартной библиотеки — её
+сигнатурой:
+
+```json
+{"ok":false,"code":"BAD_PARAM","line":1,
+ "message":"[string \"script\"]:1: undo: ожидается один аргумент — таблица {имя = значение}, получено 3 аргумент(а)",
+ "hint":"сигнатура: undo{n?}","suggest":["n"],
+ "next":[{"call":"describe(\"undo\")","why":"параметры команды"}]}
+```
+
+```json
+{"ok":false,"code":"RUNTIME","line":2,
+ "message":"[string \"script\"]:2: wrong number of arguments to 'insert'",
+ "hint":"проверьте аргументы функции 'insert' (неверное число аргументов); ожидает: table.insert(list, [pos,] value)"}
+```
+
+Команда приняла аргумент, но не применила его (у `A661_GP_LINE` нет `PosX`). Такой аргумент
+приходит предупреждением, а не тишиной:
+
+```json
+{"ok":true,"data":{"layer":56,"id":200,"name":"line","type":"A661_GP_LINE", "...":"..."},
+ "warnings":[{"param":"x","message":"тип A661_GP_LINE не имеет параметра PosX: аргумент x не применён; у типа есть PosXStart, PosXEnd — задайте их в params или param.set","correct":"PosXStart","suggest":["PosXStart","PosXEnd"]},
+             {"param":"y","message":"... PosY ...","correct":"PosYStart","suggest":["PosYStart","PosYEnd"]}],
+ "message":"добавлен виджет line (200, A661_GP_LINE) в слой 56"}
+```
+
+Цвет по имени — ответ называет индекс и имя:
+
+```json
+{"ok":true,"data":{"layer":56,"widget":5,"name":"ColorIndex","raw":"blue","value":9,
+                   "resolved":{"index":9,"name":"blue","rgb":[0,0,255]}},
+ "message":"параметр ColorIndex виджета 5 = blue (Color 9, blue)"}
+```
+
+Неизвестное имя цвета:
+
+```json
+{"ok":false,"code":"BAD_VALUE",
+ "message":"значение 'yelow' не подходит для параметра ColorIndex виджета A661_GP_RECTANGLE (Color); возможно, вы имели в виду yellow",
+ "hint":"допустимые значения: имя из таблицы или индекс; таблица цветов: describe(\"colors\") или graphics.colors{}",
+ "suggest":["yellow"],
+ "next":[{"call":"describe(\"colors\")","why":"имена и индексы таблицы"},
+         {"call":"describe(\"A661_GP_RECTANGLE.ColorIndex\")","why":"описание параметра"}]}
+```
+
+У кнопки нет `ColorIndex`. Ответ называет типы, где параметр есть, и рабочий вызов. Ни один `next`
+не ведёт обратно к той же ошибке:
+
+```json
+{"ok":false,"code":"NOT_FOUND",
+  "message":"у виджета A661_PUSH_BUTTON нет параметра 'ColorIndex'; параметр есть у A661_GP_RECTANGLE, A661_SYMBOL или A661_SYMBOL_ANIMATED (всего 11 типов)",
+  "hint":"параметры виджета: params.list{widget=51}; параметр 'ColorIndex' есть у A661_GP_RECTANGLE, ...: describe(\"A661_GP_RECTANGLE.ColorIndex\")",
+  "next":[{"call":"describe(\"A661_GP_RECTANGLE.ColorIndex\")","why":"описание параметра"},
+          {"call":"local w = widget.add{type=\"A661_GP_RECTANGLE\"}\nparam.set{widget=w.data.id, name=\"ColorIndex\", value=\"red\"}","why":"добавить виджет типа, у которого есть этот параметр"},
+          {"call":"params.list{widget=51}","why":"параметры виджета"}]}
+```
+
+Ошибочный скрипт — редактор откатил правки, история цела:
+
+```json
+{"ok":false,"code":"NOT_FOUND","line":3,
+ "message":"[string \"script\"]:3: типа виджета 'A661_POP_BUTON' нет в каталоге ...; возможно, вы имели в виду A661_PUSH_BUTTON ...",
+ "hint":"перечень виджетов: widgets.list{filter=\"A661_POP_BUTON\"}; скрипт остановлен после правок (widget.add, param.set); редактор откатил эти правки, история осталась целой",
+ "suggest":["A661_PUSH_BUTTON"],
+ "rolled_back":true,"undone":["widget.add","param.set"],"history_entry":null,
+ "instructions":87,"instruction_limit":100000000,"elapsed_ms":12,
+ "next":[{"call":"history.list()","why":"история осталась целой"},
+         {"call":"widgets.list{filter=\"A661_POP_BUTON\"}","why":"перечень виджетов"}]}
+```
+
+Тот же скрипт с `keep_changes=true`:
+
+```json
+{"ok":false,"code":"NOT_FOUND","line":3,"message":"...","rolled_back":false,
+ "kept":["widget.add","param.set"],"history_entry":0,
+ "hint":"...; правки скрипта остались (widget.add, param.set), запись истории 0; undo() вернёт всё",
+ "next":[{"call":"widgets.list{filter=\"A661_POP_BUTON\"}","why":"перечень виджетов"},
+         {"call":"undo()","why":"вернуть всё, что изменил скрипт"}]}
+```
+
+Лимит инструкций и занятый основной поток:
+
+```json
+{"ok":false,"code":"LIMIT","line":2,"message":"[string \"script\"]:2: превышен лимит инструкций Lua (5000); разбейте скрипт на части",
+ "hint":"лимит инструкций instruction_limit = 5000; разбейте скрипт на части или поднимите его в настройках [script]. Выполнено 5001",
+ "instructions":5001,"instruction_limit":5000,"rolled_back":false,"undone":[]}
+```
+
+```json
+{"ok":false,"code":"TIMEOUT",
+ "message":"главный поток не ответил за 5000 мс: команда widget.add не выполнена (открыто модальное окно?)",
+ "hint":"сигнатура: widget.add{layer?, type, parent?, before?, after?, x?, y?, name?, id?, params?}; закройте модальное окно и повторите",
+ "next":[{"call":"history.list{}","why":"история не изменилась этой командой"}]}
+```
+
+### 8. Консоль
 
 Панель **Console** редактора — многострочный ввод Lua (выделение запускают отдельно), кнопка Run
-(Ctrl+Enter), лог с `print`, ошибками и подсказками. У неё тот же интерпретатор и те же функции, что
-у `eval_script`. Пока скрипт идёт, мышь не меняет документ (запись истории остаётся целой).
+(Ctrl+Enter), лог с `print`, ошибками, предупреждениями и подсказками. У неё тот же интерпретатор
+и те же функции, что у `eval_script`. Пока скрипт идёт, мышь не меняет документ (запись истории
+остаётся целой). Ошибочный запуск редактор откатывает, и консоль пишет об этом.
 
-### 8. Настройки
+### 9. Настройки
 
 Настройки лежат в `<config>/j661/settings.toml` (XDG_CONFIG_HOME / APPDATA; переменная
 `J661_SETTINGS` заменяет путь). Формат `.properties` оригинала тот же. Edit → Settings открывает
@@ -303,20 +504,47 @@ time_limit_ms = 2000
 call_timeout_ms = 5000
 ```
 
-### 9. Проверка
+### 10. Проверка
 
-`ctest` проверяет реестр (описания, аргументы, подсказки), историю (undo, redo, n шагов, goto,
-скрипт одной записью, запись о сохранении), песочницу (запрет функций, лимиты инструкций, времени
-и памяти), разбор JSON-RPC (одиночный, пакет, ошибки) и сервер по настоящему HTTP (токен, занятый
-порт, перезапуск). Самопроверка без экрана:
+`ctest` проверяет реестр: описания, аргументы, подсказки, ключи `data`. История: undo, redo, n
+шагов, goto, скрипт одной записью, запись о сохранении, отмена запуска, возврат ветки redo.
+Графика: таблицы, цвет по имени и по индексу, неизвестное имя. Предупреждения для x/y. Песочница:
+запрет функций, точный счётчик инструкций, лимиты инструкций, времени и памяти. Подсказки для
+ошибок Lua: nil-поле, не тот ключ, неверное число аргументов.
+
+Таймаут: основная очередь не отвечает. Разбор JSON-RPC: одиночный, пакет, ошибки. Сервер по
+настоящему HTTP: токен, занятый порт, перезапуск, `keep_changes`. Все примеры реестра, приветствия
+(`hello` → `data.start`) и таблиц графики идут скриптом на новом DF и на образце. Параметр, которого
+у виджета нет: ответ называет типы с ним и рабочий вызов; `describe` знает имя параметра без типа.
+Самопроверки без экрана пишут каждую строку в Output и на стандартный вывод:
 
 ```sh
-J661_SMOKE=rpc out/default/bin/j661-editor --screenshot shots/rpc.png
+J661_SMOKE=rpc      out/default/bin/j661-editor --screenshot shots/rpc.png
+J661_SMOKE=feedback out/default/bin/j661-editor --screenshot shots/feedback.png
+J661_SMOKE=layout   out/default/bin/j661-editor --screenshot shots/layout.png
 ```
 
-команда открывает порт и вызывает hello и describe (с опечаткой — подсказка). Затем она
-открывает `sampleFiles/ARINC_WidgetSet1.xml` и выполняет скрипт (добавить виджет, изменить
-параметр, print), undo, redo, ошибку с подсказкой, снимок слоя. В Output пишется `smoke: rpc ok`.
+Скрипт `tools/check_examples.py` проверяет примеры README и приветствия (`hello` → `data.start`).
+Он отправляет вызовы в редактор тем же путём, что агент через MCP-шим:
+
+```sh
+python3 tools/check_examples.py --port 8661     # каждый пример на образце и на пустом df.new{}
+```
+
+`rpc` открывает порт и вызывает hello и describe (с опечаткой — подсказка). Затем он открывает
+`sampleFiles/ARINC_WidgetSet1.xml` и выполняет скрипт (добавить виджет, изменить параметр, print).
+Дальше идут undo, redo, ошибка с подсказкой и снимок слоя.
+
+`feedback` идёт тем же путём, что и MCP-шим, и проверяет новое. Скрипт с ошибкой в середине:
+`rolled_back`, `undone`. Тот же скрипт с `keep_changes`. Несуществующее поле: `suggest`. Не тот ключ
+таблицы: `warnings`, затем `hint` с ключами. Неверное число аргументов.
+
+Снимок прямоугольника `[0, 0, 4000, 2500]` масштаба `scale=0.3` содержит ровно 1200 × 750 пикселей. В картинке есть кнопка: тёмные
+пиксели надписи и рамок на светлом фоне слоя, а не пустая картинка. Саму картинку редактор сохраняет
+рядом со снимком окна: `shots/feedback-rect.png` — посмотрите её глазами. Дальше идут
+`describe("colors")`, цвет по имени (`param.set`, `params.list`), неизвестное имя цвета, ключи `data`
+в describe и предупреждение для x/y у `A661_GP_LINE`. Редактор пишет строку `smoke: feedback ok` в Output
+и на стандартный вывод.
 
 ## Cargo-мостик для Craft Anything
 

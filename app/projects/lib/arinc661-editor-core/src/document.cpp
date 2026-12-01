@@ -93,6 +93,7 @@ Document* EditorSession::newDocument(std::string name, std::string* error)
     owned->newFile = true;
     owned->history.markUnsaved();
     owned->history.setMaxEntries(maxHistoryEntries);
+    if (inScript()) owned->history.setRun(scriptRun_); // a save of the run belongs to it
     owned->layerIds.insert(layerId);
     Document* doc = owned.get();
     documents_.push_back(std::move(owned));
@@ -198,6 +199,9 @@ bool EditorSession::closeDocument(Document& document, bool force, std::string* e
     }
     std::erase_if(definition_.layers, [&](const Layer& layer) { return document.layerIds.count(layer.id) != 0; });
     definition_.fixParents();
+    // a script that closes the document it changed: nothing of it stays to roll back
+    std::erase_if(scriptParts_, [&document](const ScriptPart& part) { return part.document == &document; });
+    std::erase_if(scriptMarks_, [&document](const ScriptMark& mark) { return mark.document == &document; });
     const auto it = std::find_if(documents_.begin(), documents_.end(), [&](const auto& doc) { return doc.get() == &document; });
     const bool wasCurrent = current_ == &document;
     if (it != documents_.end()) documents_.erase(it);
@@ -327,17 +331,24 @@ Document* EditorSession::historyDocument() const
 }
 
 void EditorSession::beginChange(const std::string& command, const std::string& description, const Value& params, Document& document,
-                                LayerId layerId)
+                                 LayerId layerId)
 {
     commandBefore_ = snapshot(document);
     commandDocument_ = &document;
+    commandName_ = command;
     commandOpen_ = true;
     if (inScript()) {
-        // the script's entry keeps the first state; a command on another
-        // document closes the entry and the next one starts
-        if (scriptDocument_ != nullptr && scriptDocument_ != &document) commitScriptEntry();
-        scriptDocument_ = &document;
-        scriptLayer_ = layerId;
+        // the script's entry keeps the first state; every document the script
+        // touches gets a part of its own
+        ScriptPart* part = nullptr;
+        for (ScriptPart& p : scriptParts_) {
+            if (p.document == &document) part = &p;
+        }
+        if (part == nullptr) {
+            scriptParts_.push_back(ScriptPart{&document, layerId, commandBefore_, {}});
+            part = &scriptParts_.back();
+        }
+        part->layer = layerId;
         return;
     }
     HistoryEntry entry;
@@ -361,9 +372,14 @@ std::ptrdiff_t EditorSession::commitChange()
         return -1; // nothing changed
     }
     if (inScript()) {
-        // the script's entry records the state after its last command so far
-        if (scriptBefore_.empty()) scriptBefore_ = commandBefore_;
-        scriptAfter_ = std::move(after);
+        // the part of the document records the state after its last command so far
+        for (ScriptPart& p : scriptParts_) {
+            if (p.document == &document) {
+                p.after = std::move(after);
+                break;
+            }
+        }
+        if (std::find(applied_.begin(), applied_.end(), commandName_) == applied_.end()) applied_.push_back(commandName_);
         return -1;
     }
     return document.history.commit(std::move(after));
@@ -381,36 +397,41 @@ void EditorSession::rollbackChange()
 void EditorSession::commitScriptEntry()
 {
     if (!inScript()) return;
-    Document* document = scriptDocument_;
+    std::vector<ScriptPart> parts = std::move(scriptParts_);
+    scriptParts_.clear();
     const std::string description = scriptDescription_;
     const std::string command = scriptCommand_;
     const Value params = scriptParams_;
-    const LayerId layer = scriptLayer_;
-    std::vector<Layer> before = std::move(scriptBefore_);
-    std::vector<Layer> after = std::move(scriptAfter_);
-    scriptDescription_.clear();
-    scriptCommand_.clear();
-    scriptParams_ = nullptr;
-    scriptDocument_ = nullptr;
-    scriptBefore_.clear();
-    scriptAfter_.clear();
-    scriptLayer_ = 0;
-    if (document == nullptr || before.empty() || after.empty() || sameLayers(before, after)) return;
-    HistoryEntry entry;
-    entry.kind = command == "script" ? EntryKind::Script : EntryKind::Change;
-    entry.command = command;
-    entry.description = description;
-    entry.params = params;
-    entry.layer = layer;
-    entry.before = before;
-    document->history.begin(std::move(entry));
-    document->history.commit(std::move(after));
+    const int run = scriptRun_;
+    for (ScriptPart& part : parts) {
+        if (part.document == nullptr || part.before.empty() || part.after.empty() || sameLayers(part.before, part.after)) continue;
+        HistoryEntry entry;
+        entry.kind = command == "script" ? EntryKind::Script : EntryKind::Change;
+        entry.command = command;
+        entry.description = description;
+        entry.params = params;
+        entry.layer = part.layer;
+        entry.before = std::move(part.before);
+        entry.run = run;
+        part.document->history.setRun(run);
+        part.document->history.begin(std::move(entry));
+        part.document->history.commit(std::move(part.after));
+    }
 }
 
-void EditorSession::beginScript(const std::string& firstLines)
+void EditorSession::beginScript(const std::string& firstLines, int run)
 {
     beginGroup("скрипт: " + firstLines, "script");
     scriptParams_ = object({{"source", firstLines}});
+    scriptRun_ = run;
+    applied_.clear();
+    // every document remembers where it stands; the entries a change pushes
+    // over the redo branch are kept apart until the run ends
+    for (const auto& doc : documents_) {
+        scriptMarks_.push_back(ScriptMark{doc.get(), doc->history.position()});
+        doc->history.setRun(run);
+        doc->history.preserveRedo(true);
+    }
 }
 
 void EditorSession::endScript()
@@ -418,21 +439,68 @@ void EditorSession::endScript()
     endGroup();
 }
 
+std::size_t EditorSession::rollbackScript(int run)
+{
+    // the documents the run changed: the parts not yet in the history, and the documents with entries of the run
+    std::vector<Document*> touched;
+    const auto mark = [&touched](Document* doc) {
+        if (doc != nullptr && std::find(touched.begin(), touched.end(), doc) == touched.end()) touched.push_back(doc);
+    };
+    for (const ScriptPart& part : scriptParts_) {
+        if (part.document == nullptr || part.before.empty()) continue;
+        mark(part.document);
+        if (!sameLayers(part.before, part.after)) replaceLayers(*part.document, part.before);
+    }
+    for (const auto& doc : documents_) {
+        if (!doc->history.entriesOfRun(run).empty()) mark(doc.get());
+    }
+    scriptParts_.clear();
+    scriptDescription_.clear();
+    scriptCommand_.clear();
+    scriptParams_ = nullptr;
+    scriptRun_ = 0;
+    for (const auto& doc : documents_) {
+        doc->history.setRun(0);
+        doc->history.preserveRedo(false);
+    }
+    for (Document* doc : touched) {
+        std::ptrdiff_t position = doc->history.position();
+        for (const ScriptMark& m : scriptMarks_) {
+            if (m.document == doc) position = m.position;
+        }
+        if (const std::vector<Layer>* state = doc->history.rollbackRun(run, position); state != nullptr) replaceLayers(*doc, *state);
+    }
+    scriptMarks_.clear();
+    for (Document* doc : touched) notify(ChangeNotice::Kind::HistoryMoved, doc);
+    return touched.size();
+}
+
 void EditorSession::beginGroup(const std::string& description, const std::string& command)
 {
     scriptDescription_ = description;
     scriptCommand_ = command;
     scriptParams_ = Value::object();
-    scriptDocument_ = nullptr;
-    scriptBefore_.clear();
-    scriptAfter_.clear();
-    scriptLayer_ = 0;
+    scriptParts_.clear();
+    scriptMarks_.clear();
+    scriptRun_ = 0;
 }
 
 void EditorSession::endGroup()
 {
     commitScriptEntry();
     commandDocument_ = nullptr;
+    // the redo branch kept apart is dropped: the run ended well
+    for (const auto& doc : documents_) {
+        doc->history.preserveRedo(false);
+        doc->history.dropStash();
+        doc->history.setRun(0);
+    }
+    scriptParts_.clear();
+    scriptMarks_.clear();
+    scriptRun_ = 0;
+    scriptDescription_.clear();
+    scriptCommand_.clear();
+    scriptParams_ = nullptr;
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +526,7 @@ bool EditorSession::undo(std::size_t steps, std::string* error)
         if (error != nullptr) *error = "отменять нечего: история пуста или уже в начале";
         return false;
     }
+    if (inScript()) applied_.push_back("undo");
     notify(ChangeNotice::Kind::HistoryMoved, doc);
     return true;
 }
@@ -481,6 +550,7 @@ bool EditorSession::redo(std::size_t steps, std::string* error)
         if (error != nullptr) *error = "повторять нечего: нет отменённых записей";
         return false;
     }
+    if (inScript()) applied_.push_back("redo");
     notify(ChangeNotice::Kind::HistoryMoved, doc);
     return true;
 }
@@ -502,6 +572,7 @@ bool EditorSession::goTo(std::ptrdiff_t index, std::string* error)
     }
     const std::vector<Layer>* state = doc->history.goTo(index);
     if (state != nullptr) replaceLayers(*doc, *state);
+    if (inScript()) applied_.push_back("history.goto");
     notify(ChangeNotice::Kind::HistoryMoved, doc);
     return true;
 }

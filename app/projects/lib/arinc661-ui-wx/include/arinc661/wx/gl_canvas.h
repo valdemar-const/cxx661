@@ -75,6 +75,16 @@ public:
     [[nodiscard]] wxSize canvasSize() const { return GetClientSize(); }
     /// Reads the canvas back as an image (draws a frame first).
     [[nodiscard]] wxImage captureImage();
+    /// Draws the part [x, y, w, h] of `layer` (layer units) into a picture of
+    /// exactly w·scaleX x h·scaleY pixels (off screen, no grid, no selection):
+    /// the screenshot command of the API. Fonts scale with the picture
+    /// (textScale = pixels per unit / 0.0378, the 96 dpi size of 1/100 mm).
+    [[nodiscard]] wxImage captureRegion(const Layer& layer, double x, double y, double w, double h, double scaleX, double scaleY,
+                                        float textScale);
+    /// Pixels per layer unit of the fitted view on the canvas (the "natural" scale of a screenshot).
+    [[nodiscard]] double fitScale(const Layer& layer) const { return scaleFor(layer); }
+    /// The largest side a renderbuffer may have (GL_MAX_RENDERBUFFER_SIZE); 0 without OpenGL.
+    [[nodiscard]] int maxRenderSize();
     /// Writes the current picture (after a frame) to a PNG file.
     bool savePicture(const std::filesystem::path& file);
     /// The current picture as PNG bytes (the screenshot command of the API).
@@ -117,6 +127,9 @@ private:
     bool ensureContext();
     /// Draws all layers; returns false when the GL context is not usable.
     bool drawFrame();
+    /// Draws into an off-screen framebuffer of w x h pixels and reads it back
+    /// (`draw` does the drawing with the framebuffer bound); an invalid image when it failed.
+    [[nodiscard]] wxImage renderOffScreen(int w, int h, const std::function<void()>& draw);
     [[nodiscard]] render::LayerViewport viewportFor(const Layer& layer) const;
     [[nodiscard]] double scaleFor(const Layer& layer) const;
     [[nodiscard]] wxPoint originFor(const Layer& layer) const;

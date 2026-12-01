@@ -614,14 +614,18 @@ void LayerCanvas::editInline(Layer& layer, Widget& widget)
     runtime_->commitText(layer, widget, dialog.GetValue().ToStdString());
 }
 
-wxImage LayerCanvas::captureImage()
+int LayerCanvas::maxRenderSize()
+{
+    if (!ensureContext()) return 0;
+    GLint size = 0;
+    glad_.GetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &size);
+    return size > 0 ? static_cast<int>(size) : 4096;
+}
+
+wxImage LayerCanvas::renderOffScreen(int w, int h, const std::function<void()>& draw)
 {
     wxImage image;
-    if (!ensureContext()) return image;
-    const wxSize size = GetClientSize();
-    if (size.GetWidth() <= 0 || size.GetHeight() <= 0) return image;
-    const int w = size.GetWidth();
-    const int h = size.GetHeight();
+    if (!ensureContext() || w <= 0 || h <= 0) return image;
     // Draw into an off-screen framebuffer: the picture is then independent
     // of whether the window is covered or shown at all.
     GLuint framebuffer = 0;
@@ -634,11 +638,16 @@ wxImage LayerCanvas::captureImage()
     glad_.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, renderbuffer);
     std::vector<unsigned char> rgba(static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4, 255);
     if (glad_.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
-        drawFrame();
+        draw();
         glad_.PixelStorei(GL_PACK_ALIGNMENT, 1);
         glad_.ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
     } else {
-        logger()->error("off-screen framebuffer incomplete; screenshot may be blank");
+        logger()->error("off-screen framebuffer incomplete ({} x {}); the picture may be blank", w, h);
+        glad_.BindRenderbuffer(GL_RENDERBUFFER, 0);
+        glad_.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        glad_.DeleteRenderbuffers(1, &renderbuffer);
+        glad_.DeleteFramebuffers(1, &framebuffer);
+        return image;
     }
     glad_.BindRenderbuffer(GL_RENDERBUFFER, 0);
     glad_.BindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -657,6 +666,45 @@ wxImage LayerCanvas::captureImage()
         }
     }
     return image;
+}
+
+wxImage LayerCanvas::captureImage()
+{
+    const wxSize size = GetClientSize();
+    if (size.GetWidth() <= 0 || size.GetHeight() <= 0) return {};
+    return renderOffScreen(size.GetWidth(), size.GetHeight(), [this] { drawFrame(); });
+}
+
+wxImage LayerCanvas::captureRegion(const Layer& layer, double x, double y, double w, double h, double scaleX, double scaleY, float textScale)
+{
+    if (w <= 0.0 || h <= 0.0 || scaleX <= 0.0 || scaleY <= 0.0) return {};
+    // the picture is exactly the rectangle at the scale asked for (rounded to pixels)
+    const int pw = std::max(1, static_cast<int>(std::llround(w * scaleX)));
+    const int ph = std::max(1, static_cast<int>(std::llround(h * scaleY)));
+    return renderOffScreen(pw, ph, [this, &layer, x, y, w, h, pw, ph, textScale] {
+        if (renderer_ == nullptr) return;
+        glad_.Disable(GL_SCISSOR_TEST);
+        glad_.Viewport(0, 0, pw, ph);
+        const auto bg = background_.rgba();
+        glad_.ClearColor(bg[0], bg[1], bg[2], 1.0F);
+        glad_.Clear(GL_COLOR_BUFFER_BIT);
+        render::LayerViewport viewport;
+        viewport.x = 0;
+        viewport.y = 0;
+        viewport.width = pw;
+        viewport.height = ph;
+        viewport.canvasHeight = ph;
+        viewport.originX = x;
+        viewport.originY = y;
+        viewport.unitsWidth = w;
+        viewport.unitsHeight = h;
+        render::RenderOptions options = options_;
+        options.highlightWidget = 0; // the selection of the tree is not part of the layer
+        options.showGrid = false;
+        options.textScale = textScale;
+        renderer_->renderLayer(glad_, layer, viewport, nullptr, options);
+        glad_.Disable(GL_SCISSOR_TEST);
+    });
 }
 
 bool LayerCanvas::pictureToPng(std::string& png, int& width, int& height)

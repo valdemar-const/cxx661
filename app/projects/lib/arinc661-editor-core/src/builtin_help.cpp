@@ -1,5 +1,6 @@
 // The history, help and screenshot commands of the editor (see builtin_commands.cpp).
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "command_helpers.h"
@@ -49,13 +50,17 @@ CommandResult historyStep(EditorSession& session, const Value& args, bool undo)
 
 /// What a describe() name refers to.
 struct Subject {
-    enum class Kind { None, Command, Category, Widget, Param } kind{Kind::None};
+    enum class Kind { None, Command, Category, Widget, Param, ParamAny, Table, TableEntry } kind{Kind::None};
     const CommandSpec* command{nullptr};
     const CommandCategory* category{nullptr};
     const catalog::WidgetDef* widget{nullptr};
     const catalog::ParamDef* param{nullptr};
+    std::optional<GraphicsTable> table;
+    std::string entry;        // the entry of a table ("red" of colors)
     std::string widgetType;   // canonical "A661_PUSH_BUTTON"
     bool available{true};     // the widget type exists in the current supplement
+    std::vector<std::string> widgetTypes; // ParamAny: the types that have the parameter (at most 8)
+    std::size_t widgetCount{0};           // ParamAny: how many types have it
 };
 
 /// The widget type called `name`: with or without the A661_ prefix, any case, or its default name.
@@ -84,7 +89,7 @@ const catalog::WidgetDef* findWidgetType(const WidgetCatalog& catalog, std::stri
     return found;
 }
 
-Subject resolve(const CommandRegistry& registry, const WidgetCatalog& catalog, std::string_view name)
+Subject resolve(const CommandRegistry& registry, const WidgetCatalog& catalog, const GraphicsConfig& graphics, std::string_view name)
 {
     Subject out;
     const std::string text(name);
@@ -130,6 +135,41 @@ Subject resolve(const CommandRegistry& registry, const WidgetCatalog& catalog, s
         out.widgetType = canonical;
         return out;
     }
+    // a parameter name without a widget type ("StyleSet", "PosX"): the first type of the
+    // supplement that has it describes the parameter, the other types are listed
+    if (dot == std::string::npos) {
+        std::size_t total = 0;
+        const std::vector<std::string> types = paramTypes(catalog, text, 8, &total);
+        if (!types.empty()) {
+            out.kind = Subject::Kind::ParamAny;
+            out.widgetType = types.front();
+            out.widgetTypes = types;
+            out.widgetCount = total;
+            if (const catalog::WidgetDef* def = catalog.find(types.front()); def != nullptr) {
+                out.param = catalog.findParam(types.front(), text);
+                out.widget = def;
+            }
+            if (out.param != nullptr) return out;
+            out.kind = Subject::Kind::None;
+        }
+    }
+    // a graphics table ("colors") or one of its entries ("colors.red")
+    if (const std::optional<GraphicsTable> table = graphicsTable(graphics, typePart); table.has_value()) {
+        out.table = table;
+        if (dot == std::string::npos) {
+            out.kind = Subject::Kind::Table;
+            return out;
+        }
+        out.entry = text.substr(dot + 1);
+        for (const Value& e : table->entries) {
+            if (containsIgnoreCase(stringOr(e, "name", ""), out.entry) || stringOr(e, "index", "") == out.entry) {
+                out.kind = Subject::Kind::TableEntry;
+                return out;
+            }
+        }
+        out.kind = Subject::Kind::Table; // the entry is unknown: the table is described, the names suggested
+        return out;
+    }
     return out;
 }
 
@@ -140,6 +180,7 @@ std::vector<std::string> describeNames(const CommandRegistry& registry, const Wi
     for (const CommandSpec* spec : registry.all()) names.push_back(spec->name);
     for (const CommandCategory& category : registry.categories()) names.push_back(category.name);
     for (const catalog::WidgetDef* def : catalog.widgets()) names.push_back(def->arincId);
+    for (const std::string& table : graphicsTableNames()) names.push_back(table);
     return names;
 }
 
@@ -147,7 +188,8 @@ Value commandOverview(const CommandRegistry& registry, const EditorSession& sess
 {
     Value out = Value::object();
     out["kind"] = "overview";
-    out["message"] = "опишите команду, виджет или параметр: describe(\"widget.add\"), describe(\"A661_PUSH_BUTTON\"), describe(\"A661_PUSH_BUTTON.Visible\")";
+    out["message"] = "опишите команду, виджет, параметр или таблицу графики: describe(\"widget.add\"), describe(\"A661_PUSH_BUTTON\"), "
+                     "describe(\"A661_PUSH_BUTTON.Visible\"), describe(\"colors\")";
     JsonArray sections;
     for (const CommandCategory& category : registry.categories()) {
         JsonArray commands;
@@ -159,6 +201,7 @@ Value commandOverview(const CommandRegistry& registry, const EditorSession& sess
     }
     out["sections"] = sections;
     out["widget_types"] = static_cast<std::int64_t>(session.catalog().widgets().size());
+    out["graphics_tables"] = graphicsTableNames();
     return out;
 }
 
@@ -170,6 +213,17 @@ Value categoryJson(const CommandCategory& category, const CommandRegistry& regis
                                    {"modifies", spec->modifies}, {"example", CommandRegistry::exampleFor(*spec, &session)}}));
     }
     return object({{"kind", "section"}, {"name", category.name}, {"title", category.title}, {"description", category.description}, {"commands", commands}});
+}
+
+/// The description of a graphics table (what describe("colors") answers); `example` uses an
+/// entry of the table on a widget that has the parameter of the table.
+Value tableJson(const GraphicsTable& table, const std::string& example)
+{
+    Value out = object({{"kind", "table"}, {"table", table.name}, {"title", table.title}, {"count", table.entries.size()}, {"entries", table.entries}});
+    if (table.defaultIndex != 0) out["default"] = table.defaultIndex;
+    out["param"] = table.paramName;
+    out["example"] = example;
+    return out;
 }
 
 /// The description of a widget type of the catalogue (available in the current supplement or not).
@@ -210,7 +264,7 @@ Value widgetJson(const WidgetCatalog& catalog, const catalog::WidgetDef& def, bo
         events.push_back(object({{"name", def.events[i].arincId}, {"hex_id", arinc661::hex(def.events[i].hexId)}, {"params", def.events[i].paramCount}}));
     }
     out["events"] = events;
-    out["example"] = "widget.add{layer=1, type=\"" + std::string(def.arincId) + "\"}";
+    out["example"] = "widget.add{type=\"" + std::string(def.arincId) + "\"}";
     return out;
 }
 
@@ -226,9 +280,33 @@ Value paramJsonFull(const catalog::ParamDef& def, const std::string& widgetType)
         }
         out["enumerators"] = enumerators;
     }
-    out["example"] = "param.set{layer=1, widget=1, name=\"" + std::string(def.name) + "\", value=" +
-                     (def.enumeratorCount > 0 ? std::string(def.enumerators[0].name) : std::string(displayType(def)) == "String" ? "\"text\"" : "0") + "}";
     return out;
+}
+
+/// The first calls of hello(): they work on any DF (no layer, no widget of a particular file).
+JsonArray startCalls(const EditorSession& session)
+{
+    JsonArray start;
+    const Document* doc = session.current();
+    if (doc == nullptr) {
+        start.push_back(object({{"call", "df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}"}, {"why", "открыть образец DF (или df.new{} — новый)"}}));
+    }
+    start.push_back(object({{"call", "layers.list{}"}, {"why", "слои DF"}}));
+    start.push_back(object({{"call", "widgets.tree{}"}, {"why", "дерево виджетов показанного слоя"}}));
+    start.push_back(object({{"call", "widget.add{type=\"A661_PUSH_BUTTON\"}"}, {"why", "добавить кнопку в показанный слой"}}));
+    start.push_back(object({{"call", "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nparam.set{widget=b.data.id, name=\"LabelString\", value=\"Привет\"}"},
+                            {"why", "добавить кнопку и задать надпись (один запуск — одна запись истории)"}}));
+    if (doc != nullptr) {
+        if (Layer* layer = session.defaultLayer(); layer != nullptr) {
+            if (const Widget* button = firstWidgetWith(*layer, "LabelString"); button != nullptr) {
+                start.push_back(object({{"call", "param.set{widget=" + std::to_string(button->id) + ", name=\"LabelString\", value=\"Привет\"}"},
+                                        {"why", "надпись виджета " + button->name}}));
+            }
+        }
+    }
+    start.push_back(object({{"call", "screenshot{}"}, {"why", "снимок показанного слоя"}}));
+    start.push_back(object({{"call", "undo()"}, {"why", "отменить"}}));
+    return start;
 }
 
 Value helloJson(const CommandRegistry& registry, const EditorSession& session)
@@ -241,18 +319,14 @@ Value helloJson(const CommandRegistry& registry, const EditorSession& session)
     out["df"] = "DF — XML-файл ARINC 661: a661_df → a661_layer (идентификатор, приложение, контекст, размер в 1/100 мм) → "
                 "виджеты a661_widget с параметрами. Имена и допустимые значения параметров — в каталоге: describe(\"A661_PUSH_BUTTON\").";
     JsonArray how;
-    how.push_back("Команда — имя с точкой и таблица аргументов: widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}; по JSON-RPC то же самое: "
-                  "method = \"widget.add\", params = {layer = 1, type = \"A661_PUSH_BUTTON\"}.");
-    how.push_back("Забытый параметр или имя — не ошибка, а подсказка: в ответе suggest («возможно, вы имели в виду»), hint и next (что вызвать дальше).");
-    how.push_back("Любая команда без аргументов отвечает своим описанием; describe() без аргументов — обзором всех разделов.");
-    how.push_back("Каждое изменение DF — запись истории; undo() откатывает, один запуск скрипта — одна запись.");
+    how.push_back("Команда — имя с точкой и таблица аргументов: widget.add{type=\"A661_PUSH_BUTTON\"}; по JSON-RPC то же самое: "
+                  "method = \"widget.add\", params = {type = \"A661_PUSH_BUTTON\"}. Без layer команда берёт показанный слой.");
+    how.push_back("Забытый параметр или имя — не только ошибка, а подсказка: в ответе suggest («возможно, вы имели в виду»), hint и next (что вызвать дальше).");
+    how.push_back("Команда без аргументов отвечает своим описанием; describe() без аргументов — обзором всех разделов; describe(\"команда\") перечисляет ключи data и их типы.");
+    how.push_back("Неверный аргумент, который команда всё же приняла (x/y у типа без PosX), приходит в warnings ответа.");
+    how.push_back("Каждое изменение DF — запись истории; undo() откатывает. Один запуск скрипта — одна запись; ошибочный запуск откатывается целиком (rolled_back: true).");
     out["how"] = how;
-    JsonArray start;
-    start.push_back(object({{"call", "df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}"}, {"why", "открыть образец DF"}}));
-    start.push_back(object({{"call", "widgets.tree{layer=1}"}, {"why", "дерево виджетов слоя"}}));
-    start.push_back(object({{"call", "widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}"}, {"why", "добавить кнопку"}}));
-    start.push_back(object({{"call", "undo()"}, {"why", "отменить"}}));
-    out["start"] = start;
+    out["start"] = startCalls(session);
     JsonArray sections;
     for (const CommandCategory& category : registry.categories()) sections.push_back(object({{"name", category.name}, {"title", category.title}}));
     out["sections"] = sections;
@@ -277,6 +351,7 @@ std::int64_t rectPart(const Value& rect, std::size_t index, const char* key, std
     if (rect.is_array() && index < rect.size()) {
         const Value& v = rect.at(index);
         if (v.is_number_integer()) return v.get<std::int64_t>();
+        if (v.is_number_float()) return static_cast<std::int64_t>(v.get<double>());
         return fallback;
     }
     if (rect.is_object()) return intOr(rect, key, fallback);
@@ -294,18 +369,21 @@ void registerHistoryCommands(CommandRegistry& registry)
     registry.add({"undo", "history", "Отменить",
                   "Отменить последнюю запись истории (или n записей). Запись — одно изменение или весь запуск скрипта.",
                   {{"n", ParamType::Integer, false, "на сколько записей", {}, "", "1"}},
-                  "undo()", false, {"redo", "history.list", "history.goto"}},
+                  historyKeys(), "undo()", false, {"redo", "history.list", "history.goto"}},
                  [](EditorSession& session, const Value& args) { return historyStep(session, args, true); });
 
     registry.add({"redo", "history", "Повторить",
                   "Повторить отменённую запись истории (или n записей).",
                   {{"n", ParamType::Integer, false, "на сколько записей", {}, "", "1"}},
-                  "redo()", false, {"undo", "history.list"}},
+                  historyKeys(), "redo()", false, {"undo", "history.list"}},
                  [](EditorSession& session, const Value& args) { return historyStep(session, args, false); });
 
     registry.add({"history.list", "history", "Записи истории",
                   "Записи истории текущего DF с индексами, текущей позицией и признаком изменений; запись о сохранении тоже в списке.",
                   {{"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("document", kString, "имя DF"), key("entries", kArray, "записи: [{index, time, command, kind, description, layer, modifies, params}]"),
+                   key("position", kInteger, "сколько записей применено"), key("current", kInteger, "индекс текущей записи (null: в начале)"),
+                   key("modified", kBoolean, "есть несохранённые изменения"), key("can_undo", kBoolean, "undo() возможен"), key("can_redo", kBoolean, "redo() возможен")},
                   "history.list()", false, {"history.goto", "undo", "redo"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -319,7 +397,7 @@ void registerHistoryCommands(CommandRegistry& registry)
                      if (doc->history.canUndo()) r.next.push_back({"undo()", "отменить последнюю запись"});
                      if (doc->history.canRedo()) r.next.push_back({"redo()", "повторить"});
                      if (!doc->history.empty()) {
-                         r.next.push_back({"history.goto{index=" + std::to_string(doc->history.size() - 1) + "}", "к последней записи"});
+                         r.next.push_back({"history[\"goto\"]{index=" + std::to_string(doc->history.size() - 1) + "}", "к последней записи (в Lua: history[\"goto\"])"});
                      }
                      return r;
                  });
@@ -356,13 +434,13 @@ void registerHistoryCommands(CommandRegistry& registry)
                   "остаётся в истории и повторяется redo." + note,
                   {{"index", ParamType::Integer, true, "индекс записи", {}, "history.list()", ""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "history.goto{index=0}", false, {"history.list", "redo", "undo"}},
+                  historyKeys(), "history[\"goto\"]{index=0}", false, {"history.list", "redo", "undo"}},
                  goTo);
     registry.add({"goto", "history", "Перейти к записи истории (псевдоним history.goto)",
                   "То же, что history.goto: вернуть DF к состоянию после записи index (0 — первая запись; -1 — как было при открытии)." + note,
                   {{"index", ParamType::Integer, true, "индекс записи", {}, "history.list()", ""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "goto{index=0}", false, {"history.list", "history.goto", "redo", "undo"}},
+                  historyKeys(), "history[\"goto\"]{index=0}", false, {"history.list", "history.goto", "redo", "undo"}},
                  goTo);
 }
 
@@ -373,12 +451,20 @@ void registerHelpCommands(CommandRegistry& registry)
     registry.add({"hello", "help", "Приветствие",
                   "Что это, как устроен DF и API, с чего начать: готовые первые вызовы и разделы справки.",
                   {},
+                  {key("name", kString, "имя программы"), key("version", kString, "версия"), key("url", kString, "адрес локального сервера (пусто: выключен)"),
+                   key("what", kString, "что это"), key("df", kString, "как устроен DF"), key("how", kArray, "правила API"),
+                   key("start", kArray, "первые вызовы: [{call, why}]"), key("sections", kArray, "разделы справки: [{name, title}]"),
+                   key("commands", kInteger, "число команд"), key("document", kObject, "текущий DF: {name, file, modified, layers} (null: нет)", true)},
                   "hello()", false, {"help", "describe"}},
                  [reg](EditorSession& session, const Value&) { return CommandResult::success(helloJson(*reg, session), "приветствие"); });
 
     registry.add({"help", "help", "Справка",
-                  "Справка по разделу (df, layers, widgets, params, history, help, screenshot, start, api); без аргумента — оглавление.",
+                  "Справка по разделу (df, layers, widgets, params, graphics, history, help, screenshot, start, api); без аргумента — оглавление.",
                   {{"topic", ParamType::String, false, "раздел справки", {}, "help()", ""}},
+                  {key("kind", kString, "toc, section или topic"), key("sections", kArray, "оглавление: [{name, title, description, commands}]", true),
+                   key("commands", kArray, "раздел: [{name, summary, signature, modifies, example}]", true), key("name", kString, "имя раздела или темы", true),
+                   key("title", kString, "заголовок", true), key("description", kString, "описание", true), key("steps", kArray, "тема start: [{call, why}]", true),
+                   key("rules", kArray, "тема api: правила", true)},
                   "help(\"widgets\")", false, {"describe", "hello"}},
                  [reg](EditorSession& session, const Value& args) {
                      const std::string topic = stringOr(args, "topic", "");
@@ -406,26 +492,24 @@ void registerHelpCommands(CommandRegistry& registry)
                          return r;
                      }
                      if (topic == "start") {
-                         JsonArray steps;
-                         steps.push_back(object({{"call", "df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}"}, {"why", "открыть образец DF (или df.new{} — новый)"}}));
-                         steps.push_back(object({{"call", "layers.list{}"}, {"why", "слои DF"}}));
-                         steps.push_back(object({{"call", "widgets.tree{layer=1}"}, {"why", "дерево виджетов слоя"}}));
-                         steps.push_back(object({{"call", "widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}"}, {"why", "добавить виджет"}}));
-                         steps.push_back(object({{"call", "param.set{layer=1, widget=1, name=\"Visible\", value=\"A661_FALSE\"}"}, {"why", "изменить параметр"}}));
-                         steps.push_back(object({{"call", "screenshot{layer=1}"}, {"why", "снимок слоя"}}));
-                         steps.push_back(object({{"call", "undo()"}, {"why", "отменить"}}));
+                         JsonArray steps = startCalls(session);
                          return CommandResult::success(object({{"kind", "topic"}, {"name", "start"}, {"steps", steps}}), "с чего начать");
                      }
                      if (topic == "api") {
                          JsonArray rules;
-                         rules.push_back("Команда — имя с точкой и таблица аргументов (Lua: widget.add{layer=1}); по JSON-RPC: method = имя команды, params = объект.");
-                         rules.push_back("Ответ: {ok = true, data, message, next = {{call, why}, ...}} или {ok = false, code, message, hint, suggest, next}.");
-                         rules.push_back("suggest — «возможно, вы имели в виду» (до 3 имён по близости): имена команд, виджетов и параметров.");
-                         rules.push_back("Ошибка типа параметра перечисляет допустимые значения или команду, которая их вернёт (hint, next).");
+                         rules.push_back("Команда — имя с точкой и таблица аргументов (Lua: widget.add{type=\"A661_PANEL\"}); по JSON-RPC: method = имя команды, params = объект.");
+                         rules.push_back("Без layer команда берёт показанный слой; показанный слой — data.shown_layer из df.current{}.");
+                         rules.push_back("Ответ: {ok = true, data, message, warnings?, next = {{call, why}, ...}} или {ok = false, code, message, hint, suggest?, next?}.");
+                         rules.push_back("Ключи data и их типы каждой команды перечисляет describe(\"команда\") в поле data.");
+                         rules.push_back("suggest — «возможно, вы имели в виду» (до 3 имён по близости): имена команд, виджетов, параметров, ключей таблицы.");
+                         rules.push_back("warnings — аргумент, который команда приняла, но не применила (x/y у типа без PosX): {param, message, correct}.");
+                         rules.push_back("Ошибка интерпретатора Lua (вызов несуществующего поля, nil, неверное число аргументов) отвечает теми же полями: code, message, hint, suggest.");
                          rules.push_back("Команда без аргументов отвечает описанием (describe) вместо ошибки.");
-                         rules.push_back("Изменяющие команды пишут запись в историю: undo(), redo(), history.goto{index=...}, history.list().");
-                         rules.push_back("Скрипт (eval_script, консоль) — один запуск = одна запись истории, отменяемая целиком; print и ошибки идут в лог выполнения.");
-                         rules.push_back("Песочница Lua: без os, io, require, load, debug, package; лимит инструкций и времени; файлы — только по путям из настройки [script].dirs.");
+                         rules.push_back("Изменяющие команды пишут запись в историю: undo(), redo(), history[\"goto\"]{index=...}, history.list().");
+                         rules.push_back("Скрипт (eval_script, консоль) — один запуск = одна запись истории. Ошибочный запуск откатывается целиком: rolled_back = true, undone = [команды]. "
+                                         "keep_changes = true оставляет правки: ответ называет history_entry и подсказку «undo() вернёт всё».");
+                         rules.push_back("Песочница Lua: без os, io, require, load, debug, package; лимит инструкций (instructions в ответе), времени и памяти; файлы — только по путям из настройки [script].dirs.");
+                         rules.push_back("Цвет, шрифт и стиль линии задают именем из таблицы графики или индексом: describe(\"colors\"), graphics.colors{}.");
                          return CommandResult::success(object({{"kind", "topic"}, {"name", "api"}, {"rules", rules}}), "как устроен API");
                      }
                      std::vector<std::string> names;
@@ -441,10 +525,19 @@ void registerHelpCommands(CommandRegistry& registry)
                  });
 
     registry.add({"describe", "help", "Описание",
-                  "Описание команды, виджета или параметра: сигнатура, типы, допустимые значения, диапазон supplement, пример, "
-                  "связанные имена. Имена: команда (\"widget.add\"), раздел (\"widgets\"), тип виджета (\"A661_PUSH_BUTTON\"), "
-                  "параметр (\"A661_PUSH_BUTTON.Visible\"). Без аргумента — обзор всех разделов.",
-                  {{"name", ParamType::String, false, "имя команды, раздела, виджета или параметра", {}, "describe()", ""}},
+                  "Описание команды (сигнатура, параметры, ключи data и их типы, пример), виджета или параметра (типы, допустимые "
+                  "значения, диапазон supplement), раздела или таблицы графики: describe(\"colors\"), describe(\"colors.red\"). "
+                  "Имена: команда (\"widget.add\"), раздел (\"widgets\"), тип виджета (\"A661_PUSH_BUTTON\"), параметр "
+                  "(\"A661_PUSH_BUTTON.Visible\"). Без аргумента — обзор всех разделов. Опечатка получает подсказку.",
+                  {{"name", ParamType::String, false, "имя команды, раздела, виджета, параметра или таблицы", {}, "describe()", ""}},
+                  {key("kind", kString, "command, section, widget, param, table, overview"), key("name", kString, "имя", true),
+                   key("category", kString, "раздел команды", true), key("section", kString, "заголовок раздела", true), key("summary", kString, "краткое описание", true),
+                   key("description", kString, "подробное описание", true), key("signature", kString, "сигнатура команды", true),
+                   key("params", kArray, "команда: параметры [{name, type, required, description, allowed, how_to_get, fallback}]; виджет: параметры типа", true),
+                   key("data", kArray, "команда: ключи data ответа [{name, type, description, optional?}]", true), key("example", kString, "пример вызова", true),
+                   key("modifies", kBoolean, "команда меняет DF", true), key("related", kArray, "связанные команды: [{name, summary, example}]", true),
+                   key("commands", kArray, "раздел: [{name, summary, signature, modifies, example}]", true), key("sections", kArray, "обзор: разделы", true),
+                   key("entries", kArray, "таблица графики: записи", true), key("table", kString, "имя таблицы", true), key("count", kInteger, "число записей", true)},
                   "describe(\"A661_PUSH_BUTTON\")", false, {"help", "hello"}},
                  [reg](EditorSession& session, const Value& args) {
                      const std::string name = stringOr(args, "name", "");
@@ -455,9 +548,10 @@ void registerHelpCommands(CommandRegistry& registry)
                                                                       std::to_string(reg->categories().size()) + " разделах");
                          r.next.push_back({"describe(\"widget.add\")", "пример описания команды"});
                          r.next.push_back({"describe(\"A661_PUSH_BUTTON\")", "пример описания виджета"});
+                         r.next.push_back({"describe(\"colors\")", "таблица цветов"});
                          return r;
                      }
-                     const Subject subject = resolve(*reg, catalog, name);
+                     const Subject subject = resolve(*reg, catalog, session.definition().graphics, name);
                      switch (subject.kind) {
                      case Subject::Kind::Command: {
                          Value out = reg->describe(*subject.command);
@@ -489,15 +583,86 @@ void registerHelpCommands(CommandRegistry& registry)
                          CommandResult r = CommandResult::success(out, std::string("виджет ") + subject.widget->arincId +
                                                                   (subject.available ? "" : " (не в supplement " + std::to_string(catalog.supplement()) + ")"));
                          if (subject.widget->paramCount > 0) r.next.push_back({"describe(\"" + subject.widgetType + "." + subject.widget->params[0].name + "\")", "первый параметр"});
-                         r.next.push_back({"widget.add{layer=1, type=\"" + subject.widgetType + "\"}", "добавить виджет"});
+                         r.next.push_back({"widget.add{type=\"" + subject.widgetType + "\"}", "добавить виджет"});
                          return r;
                      }
                      case Subject::Kind::Param: {
                          Value out = paramJsonFull(*subject.param, subject.widgetType);
                          CommandResult r = CommandResult::success(out, std::string("параметр ") + subject.param->name + " виджета " + subject.widgetType);
                          r.next.push_back({"describe(\"" + subject.widgetType + "\")", "виджет целиком"});
-                         r.next.push_back({std::string("param.set{layer=1, widget=1, name=\"") + subject.param->name + "\", value=0}", "записать параметр"});
+                         r.next.push_back({stringOr(out, "example", ""), "записать параметр"});
+                         if (isGraphicsIndex(*subject.param)) {
+                             r.next.push_back({tableDescribeCall(*subject.param), "таблица графики параметра"});
+                         }
                          return r;
+                     }
+                     case Subject::Kind::ParamAny: {
+                         // "StyleSet" without a widget type: the first type that has it describes the parameter
+                         Value out = paramJsonFull(*subject.param, subject.widgetType);
+                         out["widgets"] = subject.widgetTypes;
+                         out["widget_count"] = subject.widgetCount;
+                         CommandResult r = CommandResult::success(out, "параметр " + std::string(subject.param->name) + ": есть у " + std::to_string(subject.widgetCount) +
+                                                                   " типов (" + joinNames(subject.widgetTypes) + (subject.widgetCount > subject.widgetTypes.size() ? ", ..." : "") + ")");
+                         r.next.push_back({"describe(\"" + subject.widgetType + "." + std::string(subject.param->name) + "\")", "параметр вместе с типом " + subject.widgetType});
+                         r.next.push_back({stringOr(out, "example", ""), "задать параметр"});
+                         if (isGraphicsIndex(*subject.param)) r.next.push_back({tableDescribeCall(*subject.param), "таблица графики параметра"});
+                         return r;
+                     }
+                     case Subject::Kind::Table: {
+                         const GraphicsTable& table = *subject.table;
+                         // the call that uses an entry; empty when no widget parameter refers to the table
+                         std::string example = tableUseExample(session, table);
+                         Value out = tableJson(table, example);
+                         CommandResult r = CommandResult::success(out, "таблица " + table.title + ": " + std::to_string(table.entries.size()));
+                         if (example.empty()) {
+                             // read only: the entries are asked for by name
+                             // the first entry that has a name
+                             std::string entryName;
+                             for (const Value& e : table.entries) {
+                                 if (!(entryName = stringOr(e, "name", "")).empty()) break;
+                             }
+                             example = "describe(\"" + table.name + (entryName.empty() ? "" : "." + entryName) + "\")";
+                             r.value["example"] = example;
+                             r.value["message"] = "у виджетов supplement " + std::to_string(catalog.supplement()) + " нет параметра с этой таблицей";
+                             r.message += "; у виджетов supplement " + std::to_string(catalog.supplement()) + " нет параметра с этой таблицей: таблицу читают, но ни один параметр на неё не ссылается";
+                             r.next.push_back({"graphics." + table.name + "{name=\"...\"}", "записи таблицы по имени"});
+                         } else {
+                             r.next.push_back({example, "использовать запись"});
+                         }
+                         if (!subject.entry.empty()) {
+                             // the entry is unknown: the names of the table are suggested
+                             std::vector<std::string> names;
+                             for (const Value& e : table.entries) names.push_back(stringOr(e, "name", ""));
+                             std::vector<std::string> suggests = closest(subject.entry, names, 3, 40.0);
+                             r.suggests = suggests;
+                             if (!suggests.empty()) r.message += "; записи '" + subject.entry + "' нет, возможно, вы имели в виду " + joinNames(suggests);
+                         }
+                         return r;
+                     }
+                     case Subject::Kind::TableEntry: {
+                         const GraphicsTable& table = *subject.table;
+                         for (const Value& e : table.entries) {
+                             if (containsIgnoreCase(stringOr(e, "name", ""), subject.entry) || stringOr(e, "index", "") == subject.entry) {
+                                 // the entry is the filter: the example uses exactly it
+                                 GraphicsTable one = table;
+                                 one.entries = JsonArray{e};
+                                 std::string example = tableUseExample(session, one);
+                                 Value out = e;
+                                 out["kind"] = "table_entry";
+                                 out["table"] = table.name;
+                                 out["param"] = table.paramName;
+                                 out["example"] = example;
+                                 CommandResult r = CommandResult::success(out, "запись " + subject.entry + " таблицы " + table.title);
+                                 if (example.empty()) {
+                                     example = "graphics." + table.name + "{name=\"" + subject.entry + "\"}";
+                                     r.value["example"] = example;
+                                     r.message += "; у виджетов supplement " + std::to_string(catalog.supplement()) + " нет параметра с этой таблицей";
+                                 }
+                                 r.next.push_back({example, example.find("param.set") == std::string::npos ? "записи таблицы по имени" : "использовать запись"});
+                                 return r;
+                             }
+                         }
+                         break;
                      }
                      case Subject::Kind::None:
                          break;
@@ -507,16 +672,14 @@ void registerHelpCommands(CommandRegistry& registry)
                      if (dot != std::string::npos && !subject.widgetType.empty()) {
                          const std::string& canonical = subject.widgetType;
                          Suggester suggester(*reg, catalog);
-                         std::vector<std::string> suggests = suggester.paramsOf(canonical, name.substr(dot + 1));
-                         std::string message = "у виджета " + canonical + " нет параметра '" + name.substr(dot + 1) + "'";
-                         if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
-                         CommandResult r = CommandResult::failure("NOT_FOUND", message, "параметры типа: describe(\"" + canonical + "\")", suggests);
+                         CommandResult r = paramMissing(catalog, canonical, name.substr(dot + 1), suggester.paramsOf(canonical, name.substr(dot + 1)),
+                                                        "параметры типа: describe(\"" + canonical + "\")");
                          r.next.push_back({"describe(\"" + canonical + "\")", "параметры виджета"});
                          return r;
                      }
                      Suggester suggester(*reg, catalog);
                      std::vector<std::string> suggests = closest(name, describeNames(*reg, catalog), 3, 45.0);
-                     std::string message = "не найдено: '" + name + "' — ни команда, ни раздел, ни виджет, ни параметр";
+                     std::string message = "не найдено: '" + name + "' — ни команда, ни раздел, ни виджет, ни параметр, ни таблица графики";
                      if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
                      CommandResult r = CommandResult::failure("NOT_FOUND", message, "обзор: describe(); виджеты: widgets.list()", suggests);
                      r.next.push_back({"describe{}", "обзор всех разделов"});
@@ -528,12 +691,16 @@ void registerHelpCommands(CommandRegistry& registry)
 void registerScreenshotCommands(CommandRegistry& registry)
 {
     registry.add({"screenshot", "screenshot", "Снимок слоя",
-                  "PNG предпросмотра слоя (отрисовка вне экрана, как --screenshot). rect — прямоугольник в единицах слоя [x, y, ширина, высота] "
-                  "(по умолчанию весь слой), scale — пикселей на единицу слоя (по умолчанию — натуральный размер холста).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
+                  "PNG показанного (или заданного) слоя: отрисовка вне экрана. rect — прямоугольник в единицах слоя [x, y, ширина, высота] "
+                  "(по умолчанию весь слой), scale — пикселей на единицу слоя. Размер ответа = ширина·scale x высота·scale "
+                  "(без scale — натуральный размер холста). Шрифт при явном scale масштабируется как физический размер.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
                    {"rect", ParamType::Array, false, "[x, y, width, height] в единицах слоя (1/100 мм)", {}, "", "весь слой"},
                    {"scale", ParamType::Number, false, "пикселей на единицу слоя", {}, "", "натуральный"}},
-                  "screenshot{layer=1}", false, {"widgets.tree", "history.list"}},
+                  {key("layer", kInteger, "слой"), key("width", kInteger, "ширина картинки в пикселях"), key("height", kInteger, "высота картинки в пикселях"),
+                   key("rect", kArray, "снятый прямоугольник [x, y, ширина, высота] в единицах слоя"), key("scale", kNumber, "пикселей на единицу слоя (фактический)"),
+                   key("png_base64", kString, "картинка PNG в base64"), key("data_uri", kString, "то же как data:image/png;base64,...")},
+                  "screenshot{}", false, {"widgets.tree", "history.list"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -547,27 +714,50 @@ void registerScreenshotCommands(CommandRegistry& registry)
                      }
                      ScreenshotRequest request;
                      request.layer = layer->id;
-                     const Value& rect = at(args, "rect");
-                     request.x = rectPart(rect, 0, "x", 0);
-                     request.y = rectPart(rect, 1, "y", 0);
-                     request.width = rectPart(rect, 2, "width", 0);
-                     request.height = rectPart(rect, 3, "height", 0);
+                     request.x = rectPart(at(args, "rect"), 0, "x", 0);
+                     request.y = rectPart(at(args, "rect"), 1, "y", 0);
+                     request.width = rectPart(at(args, "rect"), 2, "width", 0);
+                     request.height = rectPart(at(args, "rect"), 3, "height", 0);
                      request.scale = numberOr(args, "scale", 0.0);
+                     const Value& rect = at(args, "rect");
+                     if (has(args, "rect") && ((!rect.is_array() && !rect.is_object()) || (rect.is_array() && rect.size() != 4) ||
+                                               request.width < 0 || request.height < 0 || request.x < 0 || request.y < 0)) {
+                         std::string message = has(args, "rect") && rect.is_array() && rect.size() != 4
+                                                   ? "rect должен содержать 4 числа [x, y, ширина, высота], получено " + std::to_string(rect.size())
+                                                   : "rect должен быть [x, y, ширина, высота] — неотрицательные числа в единицах слоя";
+                         CommandResult r = CommandResult::failure("BAD_VALUE", message, "пример: screenshot{rect=[0, 0, 4000, 2500], scale=0.3}; размер слоя: layers.list{}");
+                         r.next.push_back({"layers.list{}", "размер слоя"});
+                         return r;
+                     }
+                     if (has(args, "scale") && (request.scale <= 0.0 || !std::isfinite(request.scale) || request.scale > 100.0)) {
+                         return CommandResult::failure("BAD_VALUE", "scale должен быть положительным числом пикселей на единицу слоя (не больше 100), получено " + valueText(at(args, "scale")),
+                                                       "пример: весь слой 10000 единиц в 1200 пикселей — scale=0.12");
+                     }
+                     std::vector<Warning> warnings;
                      std::string png;
                      int width = 0;
                      int height = 0;
                      std::string error;
-                     if (!session.screenshotProvider(request, png, width, height, error)) {
+                     ScreenshotRequest effective = request;
+                     if (!session.screenshotProvider(effective, png, width, height, error, &warnings)) {
                          return CommandResult::failure("UNAVAILABLE", "не удалось нарисовать слой " + std::to_string(layer->id) + ": " + error,
                                                        "проверьте слой: widgets.tree{layer=" + std::to_string(layer->id) + "}");
                      }
-                     CommandResult r = CommandResult::success(object({{"layer", layer->id},
-                                                                       {"width", width},
-                                                                       {"height", height},
-                                                                       {"png_base64", base64Encode(png)},
-                                                                       {"data_uri", "data:image/png;base64," + base64Encode(png)}}),
-                                                              "снимок слоя " + std::to_string(layer->id) + ": " + std::to_string(width) + " x " + std::to_string(height));
-                     r.next.push_back({"widgets.tree{layer=" + std::to_string(layer->id) + "}", "виджеты слоя"});
+                     const std::string encoded = base64Encode(png);
+                     // the provider adjusted the rectangle/scale when it had to: the answer says what was drawn
+                     if (effective.width <= 0) effective.width = layer->width - effective.x;
+                     if (effective.height <= 0) effective.height = layer->height - effective.y;
+                     Value out = object({{"layer", layer->id},
+                                         {"width", width},
+                                         {"height", height},
+                                         {"rect", JsonArray{effective.x, effective.y, effective.width, effective.height}},
+                                         {"png_base64", encoded},
+                                         {"data_uri", "data:image/png;base64," + encoded}});
+                     if (request.scale > 0.0) out["scale"] = request.scale;
+                     CommandResult r = CommandResult::success(out, "снимок слоя " + std::to_string(layer->id) + ": " + std::to_string(width) + " x " + std::to_string(height) +
+                                                                   " пикселей" + (effective.width > 0 ? " (прямоугольник " + std::to_string(effective.width) + " x " + std::to_string(effective.height) + ")" : ""));
+                     r.warnings = std::move(warnings);
+                     r.next.push_back({"widgets.tree{}", "виджеты слоя"});
                      return r;
                  });
 }

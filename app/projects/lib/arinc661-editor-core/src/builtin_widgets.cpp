@@ -23,6 +23,9 @@ void registerWidgetCommands(CommandRegistry& registry)
                   {{"layer", ParamType::Integer, false, "слой: перечень виджетов слоя", {}, "layers.list()", "каталог"},
                    {"filter", ParamType::String, false, "подстрока или похожее имя", {}, "", "\"PUSH\""},
                    {"category", ParamType::String, false, "категория типов", {"container", "interactive", "graphic", "map", "misc"}, "", ""}},
+                  {key("types", kArray, "без layer: типы каталога [{name, category, category_title, container, supplement, params, default_name}]", true),
+                   key("layer", kInteger, "с layer: идентификатор слоя", true),
+                   key("widgets", kArray, "с layer: виджеты слоя [{layer, id, name, type, parent, x, y, width, height, ...}]", true)},
                   "widgets.list{filter=\"PUSH\"}", false, {"describe", "widgets.tree", "widget.add"}},
                  [reg](EditorSession& session, const Value& args) {
                      const WidgetCatalog& catalog = session.catalog();
@@ -64,7 +67,7 @@ void registerWidgetCommands(CommandRegistry& registry)
                                                {"default_name", camelCase(def->arincId)}}));
                      }
                      CommandResult r = CommandResult::success(object({{"types", out}}), "типов виджетов: " + std::to_string(out.size()) +
-                                                                                       (filter.empty() ? "" : " (фильтр \"" + filter + "\")"));
+                                                                                         (filter.empty() ? "" : " (фильтр \"" + filter + "\")"));
                      if (out.empty() && !filter.empty()) {
                          std::vector<std::string> suggests = suggester.widgetTypes(filter, 3);
                          if (!suggests.empty()) {
@@ -80,9 +83,11 @@ void registerWidgetCommands(CommandRegistry& registry)
 
     registry.add({"widgets.tree", "widgets", "Дерево виджетов слоя",
                   "Виджеты слоя в виде дерева (id, имя, тип, родитель, позиция, размер, дети).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "widgets.tree{layer=1}", false, {"widget.get", "widget.add"}},
+                  {key("layer", kInteger, "идентификатор слоя"), key("layer_name", kString, "имя слоя"), key("name", kString, "имя DF"),
+                   key("widgets", kArray, "виджеты корня слоя, дети внутри: [{layer, id, name, type, parent, x, y, width, height, children: [...]}]")},
+                  "widgets.tree{}", false, {"widget.get", "widget.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -93,16 +98,16 @@ void registerWidgetCommands(CommandRegistry& registry)
                      for (const Widget& w : layer->widgets) tree.push_back(widgetTree(*layer, w));
                      CommandResult r = CommandResult::success(object({{"layer", layer->id}, {"layer_name", layer->name}, {"name", doc->name}, {"widgets", tree}}),
                                                               "виджетов в слое " + std::to_string(layer->id) + ": " + std::to_string(widgetCount(*layer)));
-                     if (!tree.empty()) r.next.push_back({"widget.get{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(layer->widgets.front().id) + "}", "первый виджет слоя"});
+                     if (!tree.empty()) r.next.push_back({"widget.get{widget=" + std::to_string(layer->widgets.front().id) + "}", "первый виджет слоя"});
                      return r;
                  });
 
     registry.add({"widget.get", "widgets", "Виджет",
                   "Виджет со всеми параметрами (имя, текст из DF, разобранное значение, тип по каталогу).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "widget.get{layer=1, widget=1}", false, {"params.list", "param.set", "widget.add"}},
+                  widgetKeys(true), "widget.get{widget=1}", false, {"params.list", "param.set", "widget.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -113,30 +118,31 @@ void registerWidgetCommands(CommandRegistry& registry)
                      if (widget == nullptr) return failure;
                      Value out = widgetSummary(*layer, *widget);
                      JsonArray params;
-                     for (const Prop& p : widget->props) params.push_back(paramJson(*widget, p, session.catalog()));
+                     for (const Prop& p : widget->props) params.push_back(paramJson(*widget, p, session.catalog(), &session.definition().graphics));
                      out["params"] = params;
                      CommandResult r = CommandResult::success(out, "виджет " + std::to_string(widget->id) + " (" + widget->type + ")");
-                     r.next.push_back({"param.set{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + ", name=\"PosX\", value=2000}",
-                                       "изменить параметр"});
+                     r.next.push_back({"param.set{widget=" + std::to_string(widget->id) + ", name=\"PosX\", value=2000}", "изменить параметр"});
                      r.next.push_back({"describe(\"" + widget->type + "\")", "описание типа"});
                      return r;
                  });
 
     registry.add({"widget.add", "widgets", "Добавить виджет",
-                  "Виджет типа type в слой (или в контейнер parent) перед/после виджета before/after либо в конец списка. "
+                  "Виджет типа type в показанный слой (или в контейнер parent) перед/после виджета before/after либо в конец списка. "
                   "Идентификатор — первый свободный (или id), имя — от типа (pushButton, pushButton_1 ...) или name. Позиция x, y "
-                  "по умолчанию 500,500 (или под соседом). params — начальные значения параметров; значения проверяются по каталогу.",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
+                  "по умолчанию 500,500 (или под соседом); у типа без PosX (линия, дуга) аргументы x, y не применяются — ответ "
+                  "предупреждает об этом. params — начальные значения параметров; значения проверяются по каталогу, цвет, шрифт и "
+                  "стиль линии принимают имя из таблицы графики или индекс.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
                    {"type", ParamType::String, true, "тип виджета (имя ARINC 661)", {}, "widgets.list()", ""},
-                   {"parent", ParamType::Integer, false, "контейнер (id виджета); по умолчанию — корень слоя", {}, "widgets.tree{layer=1}", ""},
-                   {"before", ParamType::Integer, false, "вставить перед этим виджетом", {}, "widgets.tree{layer=1}", ""},
-                   {"after", ParamType::Integer, false, "вставить после этого виджета", {}, "widgets.tree{layer=1}", ""},
+                   {"parent", ParamType::Integer, false, "контейнер (id виджета); по умолчанию — корень слоя", {}, "widgets.tree{}", ""},
+                   {"before", ParamType::Integer, false, "вставить перед этим виджетом", {}, "widgets.tree{}", ""},
+                   {"after", ParamType::Integer, false, "вставить после этого виджета", {}, "widgets.tree{}", ""},
                    {"x", ParamType::Integer, false, "PosX, 1/100 мм", {}, "", "500"},
                    {"y", ParamType::Integer, false, "PosY, 1/100 мм", {}, "", "500"},
                    {"name", ParamType::String, false, "имя виджета", {}, "", "\"button1\""},
                    {"id", ParamType::Integer, false, "идентификатор (по умолчанию первый свободный)", {}, "", ""},
                    {"params", ParamType::Object, false, "начальные значения параметров", {}, "describe(\"A661_PUSH_BUTTON\")", ""}},
-                  "widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}", true, {"param.set", "widget.move", "widget.delete", "describe"}},
+                  widgetKeys(true), "widget.add{type=\"A661_PUSH_BUTTON\"}", true, {"param.set", "widget.move", "widget.delete", "describe"}},
                  [reg](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -201,8 +207,11 @@ void registerWidgetCommands(CommandRegistry& registry)
                          x = after->posX();
                          y = after->posY() + after->sizeY() + 100;
                      }
-                     if (widget.find("PosX") != nullptr) widget.setFromText("PosX", std::to_string(x), session.catalog());
-                     if (widget.find("PosY") != nullptr) widget.setFromText("PosY", std::to_string(y), session.catalog());
+                     // every new widget gets a PosX/PosY text (the editor keeps the essentials); only the catalogue decides
+                     const bool typeHasX = session.catalog().findParam(type, "PosX") != nullptr;
+                     const bool typeHasY = session.catalog().findParam(type, "PosY") != nullptr;
+                     if (typeHasX) widget.setFromText("PosX", std::to_string(x), session.catalog());
+                     if (typeHasY) widget.setFromText("PosY", std::to_string(y), session.catalog());
                      if (auto bad = applyParams(widget, at(args, "params"), session.definition()); bad.has_value()) {
                          session.rollbackChange();
                          return *bad;
@@ -222,7 +231,9 @@ void registerWidgetCommands(CommandRegistry& registry)
                      session.notify(ChangeNotice::Kind::WidgetsChanged, doc, layer->id, id);
                      CommandResult r = CommandResult::success(widgetSummary(*layer, *layer->findWidget(id)),
                                                               "добавлен виджет " + name + " (" + std::to_string(id) + ", " + type + ") в слой " + std::to_string(layer->id));
-                     const std::string ref = "layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(id);
+                     // x, y given for a type without PosX/PosY: they did not apply
+                     warnPosition(r, session.catalog(), type, has(args, "x") && !typeHasX, has(args, "y") && !typeHasY);
+                     const std::string ref = "widget=" + std::to_string(id);
                      if (session.catalog().findParam(type, "LabelString") != nullptr) {
                          r.next.push_back({"param.set{" + ref + ", name=\"LabelString\", value=\"Привет\"}", "задать надпись"});
                      } else {
@@ -233,15 +244,16 @@ void registerWidgetCommands(CommandRegistry& registry)
                  });
 
     registry.add({"widget.move", "widgets", "Переместить виджет",
-                  "Переместить виджет: позиция (x, y), другой контейнер (parent) или место в списке (перед before, после after).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
-                   {"parent", ParamType::Integer, false, "новый контейнер (0 — корень слоя)", {}, "widgets.tree{layer=1}", ""},
-                   {"before", ParamType::Integer, false, "вставить перед этим виджетом", {}, "widgets.tree{layer=1}", ""},
-                   {"after", ParamType::Integer, false, "вставить после этого виджета", {}, "widgets.tree{layer=1}", ""},
+                  "Переместить виджет: позиция (x, y), другой контейнер (parent) или место в списке (перед before, после after). "
+                  "У типа без PosX/PosY аргументы x, y не применяются — ответ предупреждает об этом.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
+                   {"parent", ParamType::Integer, false, "новый контейнер (0 — корень слоя)", {}, "widgets.tree{}", ""},
+                   {"before", ParamType::Integer, false, "вставить перед этим виджетом", {}, "widgets.tree{}", ""},
+                   {"after", ParamType::Integer, false, "вставить после этого виджета", {}, "widgets.tree{}", ""},
                    {"x", ParamType::Integer, false, "новая PosX", {}, "", ""},
                    {"y", ParamType::Integer, false, "новая PosY", {}, "", ""}},
-                  "widget.move{layer=1, widget=2, x=2500, y=3000}", true, {"widget.get", "widget.add"}},
+                  widgetKeys(false), "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nwidget.move{widget=b.data.id, x=2500, y=3000}", true, {"widget.get", "widget.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -254,7 +266,7 @@ void registerWidgetCommands(CommandRegistry& registry)
                      const bool position = has(args, "x") || has(args, "y");
                      if (!place && !position) {
                          return CommandResult::failure("BAD_PARAM", "нечего перемещать: укажите parent, before, after, x или y",
-                                                       "пример: widget.move{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + ", x=2500}");
+                                                       "пример: widget.move{widget=" + std::to_string(widget->id) + ", x=2500}");
                      }
                      Widget* container = nullptr;
                      if (has(args, "parent")) {
@@ -287,14 +299,16 @@ void registerWidgetCommands(CommandRegistry& registry)
                                                            "дерево виджетов слоя: widgets.tree{layer=" + std::to_string(layer->id) + "}");
                          }
                      }
+                     const bool hasX = session.catalog().findParam(widget->type, "PosX") != nullptr;
+                     const bool hasY = session.catalog().findParam(widget->type, "PosY") != nullptr;
                      std::string description = "перемещён виджет " + std::to_string(widget->id) + " (" + widget->name + ") в слой " + std::to_string(layer->id);
-                     if (position) description += " в позицию " + std::to_string(intOr(args, "x", widget->posX())) + ", " + std::to_string(intOr(args, "y", widget->posY()));
+                     if (position && hasX && hasY) description += " в позицию " + std::to_string(intOr(args, "x", widget->posX())) + ", " + std::to_string(intOr(args, "y", widget->posY()));
                      if (has(args, "parent")) description += container != nullptr ? " в контейнер " + std::to_string(container->id) : " в корень слоя";
                      if (before != nullptr) description += " перед виджетом " + std::to_string(before->id);
                      if (after != nullptr) description += " после виджета " + std::to_string(after->id);
                      session.beginChange("widget.move", description, args, *doc, layer->id);
-                     if (has(args, "x") && widget->find("PosX") != nullptr) widget->setFromText("PosX", std::to_string(intOr(args, "x", 0)), session.catalog());
-                     if (has(args, "y") && widget->find("PosY") != nullptr) widget->setFromText("PosY", std::to_string(intOr(args, "y", 0)), session.catalog());
+                     if (has(args, "x") && hasX) widget->setFromText("PosX", std::to_string(intOr(args, "x", 0)), session.catalog());
+                     if (has(args, "y") && hasY) widget->setFromText("PosY", std::to_string(intOr(args, "y", 0)), session.catalog());
                      if (place) {
                          std::vector<Widget>* source = listHolding(layer->widgets, widget->id);
                          std::vector<Widget>& target = container != nullptr ? container->children : layer->widgets;
@@ -324,18 +338,23 @@ void registerWidgetCommands(CommandRegistry& registry)
                      }
                      layer->fixParents();
                      if (session.commitChange() < 0 && !session.inScript()) {
-                         return CommandResult::success(widgetSummary(*layer, *widget), "положение не изменилось");
+                         CommandResult r = CommandResult::success(widgetSummary(*layer, *widget), "положение не изменилось");
+                         warnPosition(r, session.catalog(), widget->type, has(args, "x") && !hasX, has(args, "y") && !hasY);
+                         return r;
                      }
                      session.notify(ChangeNotice::Kind::WidgetsChanged, doc, layer->id, widget->id);
-                     return CommandResult::success(widgetSummary(*layer, *widget), description);
+                     CommandResult r = CommandResult::success(widgetSummary(*layer, *widget), description);
+                     warnPosition(r, session.catalog(), widget->type, has(args, "x") && !hasX, has(args, "y") && !hasY);
+                     return r;
                  });
 
     registry.add({"widget.delete", "widgets", "Удалить виджет",
                   "Удалить виджет вместе с его детьми.",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "widget.delete{layer=1, widget=2}", true, {"widget.add", "undo"}},
+                  {key("deleted", kInteger, "идентификатор удалённого виджета"), key("layer", kInteger, "слой")},
+                  "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nwidget.delete{widget=b.data.id}", true, {"widget.add", "undo"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -358,11 +377,11 @@ void registerWidgetCommands(CommandRegistry& registry)
 
     registry.add({"widget.rename", "widgets", "Переименовать виджет",
                   "Новое имя виджета (name в DF).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
                    {"name", ParamType::String, true, "новое имя", {}, "", "\"button1\""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "widget.rename{layer=1, widget=2, name=\"button1\"}", true, {"widget.get", "widget.move"}},
+                  widgetKeys(false), "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nwidget.rename{widget=b.data.id, name=\"button1\"}", true, {"widget.get", "widget.move"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -392,11 +411,13 @@ void registerParamCommands(CommandRegistry& registry)
 
     registry.add({"params.list", "params", "Параметры виджета",
                   "Все параметры виджета: имя, имя ARINC, тип, значение в DF, допустимые значения (перечислители), supplement, "
-                  "доступность из UA (runtime).",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
+                  "доступность из UA (runtime). Цвет, шрифт и стиль линии возвращают оба значения: индекс (value) и имя из таблицы графики (name).",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "params.list{layer=1, widget=1}", false, {"param.get", "param.set", "describe"}},
+                  {key("layer", kInteger, "слой"), key("widget", kInteger, "идентификатор виджета"), key("type", kString, "тип виджета"),
+                   key("params", kArray, "параметры: [{name, arinc_id, type, wire_type, api, runtime, event, supplement, allowed?, table?, example, raw, value, set, name?, rgb?}]")},
+                  "params.list{widget=1}", false, {"param.get", "param.set", "describe"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -412,20 +433,30 @@ void registerParamCommands(CommandRegistry& registry)
                          p["raw"] = prop != nullptr ? Value(prop->raw) : Value(nullptr);
                          p["value"] = prop != nullptr ? toJson(prop->value) : Value(nullptr);
                          p["set"] = prop != nullptr;
+                         if (prop != nullptr && isGraphicsIndex(*def)) {
+                             if (auto index = resolvedIndex(*prop, *def, session.definition().graphics)) {
+                                 Value resolved = object({{"index", *index}});
+                                 addTableForms(resolved, *def, *index, session.definition().graphics);
+                                 p["resolved"] = resolved;
+                             }
+                         }
                          params.push_back(p);
                      }
                      CommandResult r = CommandResult::success(object({{"layer", layer->id}, {"widget", widget->id}, {"type", widget->type}, {"params", params}}),
                                                               "параметров у " + widget->type + ": " + std::to_string(params.size()));
-                     r.next.push_back({"param.set{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + ", name=\"PosX\", value=2000}", "пример записи"});
+                     r.next.push_back({"param.set{widget=" + std::to_string(widget->id) + ", name=\"PosX\", value=2000}", "пример записи"});
                      return r;
                  });
 
     registry.add({"param.get", "params", "Прочитать параметр",
-                  "Значение параметра виджета: текст из DF и разобранное значение.",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
-                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{layer=1, widget=1}", ""}},
-                  "param.get{layer=1, widget=1, name=\"Visible\"}", false, {"param.set", "params.list"}},
+                  "Значение параметра виджета: текст из DF и разобранное значение; для цвета, шрифта и стиля линии — имя из таблицы графики и RGB.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
+                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{widget=1}", ""}},
+                  {key("layer", kInteger, "слой"), key("widget", kInteger, "идентификатор виджета"), key("type", kString, "тип виджета"),
+                   key("name", kString, "имя параметра"), key("raw", kString, "текст из DF (null: параметр не задан)", true), key("value", kInteger, "разобранное значение: число, строка, массив или null", true),
+                   key("param", kObject, "описание параметра из каталога", true), key("resolved", kObject, "для цвета/шрифта: {index, name, rgb?}", true)},
+                  "param.get{widget=1, name=\"Visible\"}", false, {"param.set", "params.list"}},
                  [reg](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -439,11 +470,9 @@ void registerParamCommands(CommandRegistry& registry)
                      const Prop* prop = widget->find(name);
                      if (def == nullptr && prop == nullptr) {
                          Suggester suggester(*reg, session.catalog());
-                         std::vector<std::string> suggests = suggester.paramsOf(widget->type, name);
-                         std::string message = "у виджета " + widget->type + " нет параметра '" + name + "'";
-                         if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
-                         CommandResult r = CommandResult::failure("NOT_FOUND", message, "параметры виджета: params.list{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + "}", suggests);
-                         r.next.push_back({"describe(\"" + widget->type + "." + name + "\")", "описание параметра"});
+                         CommandResult r = paramMissing(session.catalog(), widget->type, name, suggester.paramsOf(widget->type, name),
+                                                    "параметры виджета: params.list{widget=" + std::to_string(widget->id) + "}");
+                         r.next.push_back({"params.list{widget=" + std::to_string(widget->id) + "}", "параметры виджета"});
                          return r;
                      }
                      Value out = object({{"layer", layer->id}, {"widget", widget->id}, {"type", widget->type}, {"name", name}});
@@ -454,18 +483,39 @@ void registerParamCommands(CommandRegistry& registry)
                          out["raw"] = nullptr;
                          out["value"] = nullptr;
                      }
-                     if (def != nullptr) out["param"] = paramDefJson(*def, nullptr);
-                     return CommandResult::success(out, prop != nullptr ? name + " = " + prop->raw : "параметр " + name + " не задан");
+                     if (def != nullptr) {
+                         out["param"] = paramDefJson(*def, nullptr);
+                         if (prop != nullptr && isGraphicsIndex(*def)) {
+                             if (auto index = resolvedIndex(*prop, *def, session.definition().graphics)) {
+                                 Value resolved = object({{"index", *index}});
+                                 addTableForms(resolved, *def, *index, session.definition().graphics);
+                                 out["resolved"] = resolved;
+                             }
+                         }
+                     }
+                     std::string message = prop != nullptr ? name + " = " + prop->raw : "параметр " + name + " не задан";
+                     if (def != nullptr && prop != nullptr && isGraphicsIndex(*def)) {
+                         if (auto index = resolvedIndex(*prop, *def, session.definition().graphics)) {
+                             Value resolved = object({{"index", *index}});
+                             addTableForms(resolved, *def, *index, session.definition().graphics);
+                             if (at(resolved, "name").is_string()) message += " (" + at(resolved, "name").get<std::string>() + ", индекс " + std::to_string(*index) + ")";
+                         }
+                     }
+                     return CommandResult::success(out, message);
                  });
 
     registry.add({"param.set", "params", "Записать параметр",
                   "Записать параметр виджета. Значение проверяется по каталогу: тип (целое, дробное, строка, A661_TRUE/A661_FALSE ...) "
-                  "и перечислители. Числа записываются как текст DF, true/false — как A661_TRUE/A661_FALSE.",
-                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "текущий слой"},
-                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{layer=1}", ""},
-                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{layer=1, widget=1}", ""},
+                  "и перечислители. Цвет, шрифт и стиль линии принимают имя из таблицы графики (describe(\"colors\")) или индекс; "
+                  "ответ называет оба значения. Числа записываются как текст DF, true/false — как A661_TRUE/A661_FALSE.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
+                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{widget=1}", ""},
                    {"value", ParamType::Any, false, "новое значение", {}, "describe(\"A661_PUSH_BUTTON.Visible\")", ""}},
-                  "param.set{layer=1, widget=2, name=\"LabelString\", value=\"Привет\"}", true, {"param.get", "params.list", "widget.get"}},
+                  {key("layer", kInteger, "слой"), key("widget", kInteger, "идентификатор виджета"), key("name", kString, "имя параметра"),
+                   key("raw", kString, "текст, записанный в DF"), key("value", kInteger, "разобранное значение: число, строка, массив"),
+                   key("unchanged", kBoolean, "значение уже стояло", true), key("resolved", kObject, "для цвета/шрифта: {index, name, rgb?}", true)},
+                  "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nparam.set{widget=b.data.id, name=\"LabelString\", value=\"Привет\"}", true, {"param.get", "params.list", "widget.get"}},
                  [reg](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -479,38 +529,56 @@ void registerParamCommands(CommandRegistry& registry)
                      if (def == nullptr) {
                          Suggester suggester(*reg, session.catalog());
                          std::vector<std::string> suggests = suggester.paramsOf(widget->type, name);
-                         std::string message = "у виджета " + widget->type + " нет параметра '" + name + "'";
-                         if (!suggests.empty()) message += "; возможно, вы имели в виду " + joinNames(suggests);
-                         CommandResult r = CommandResult::failure("NOT_FOUND", message, "параметры виджета: params.list{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + "}", suggests);
-                         r.next.push_back({"describe(\"" + widget->type + "." + name + "\")", "описание параметра"});
-                         if (!suggests.empty()) r.next.push_back({"param.set{layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id) + ", name=\"" + suggests.front() + "\", value=0}", "возможный параметр"});
+                         CommandResult r = paramMissing(session.catalog(), widget->type, name, suggests,
+                                                    "параметры виджета: params.list{widget=" + std::to_string(widget->id) + "}");
+                         r.next.push_back({"params.list{widget=" + std::to_string(widget->id) + "}", "параметры виджета"});
+                         if (!suggests.empty()) r.next.push_back({"param.set{widget=" + std::to_string(widget->id) + ", name=\"" + suggests.front() + "\", value=0}", "возможный параметр"});
                          return r;
                      }
                      if (!has(args, "value")) {
                          CommandResult r = CommandResult::failure("BAD_PARAM", "не указано value — новое значение параметра " + name,
-                                                                 "тип и допустимые значения: describe(\"" + widget->type + "." + name + "\")");
+                                                                  "тип и допустимые значения: describe(\"" + widget->type + "." + name + "\")");
                          r.next.push_back({"describe(\"" + widget->type + "." + name + "\")", "описание параметра"});
                          return r;
                      }
                      const std::string text = valueText(at(args, "value"));
-                     if (auto bad = checkParamText(widget->type, *def, text); bad.has_value()) return *bad;
+                     if (auto bad = checkParamText(widget->type, *def, text, &session.definition().graphics); bad.has_value()) return *bad;
                      session.beginChange("param.set", "параметр " + name + " виджета " + std::to_string(widget->id) + " (" + widget->name + ") = " + text, args, *doc, layer->id);
                      std::string error;
                      if (!widget->setFromText(name, text, session.catalog(), &session.definition().graphics, &error)) {
                          session.rollbackChange();
-                         return badValue(widget->type, *def, text);
+                         return badValue(widget->type, *def, text, &session.definition().graphics);
                      }
                      if (session.commitChange() < 0 && !session.inScript()) {
-                         return CommandResult::success(object({{"layer", layer->id}, {"widget", widget->id}, {"name", name}, {"raw", text}, {"unchanged", true}}),
-                                                       "значение не изменилось");
+                         CommandResult r = CommandResult::success(object({{"layer", layer->id}, {"widget", widget->id}, {"name", name}, {"raw", text}, {"unchanged", true}}),
+                                                                   "значение не изменилось");
+                         if (isGraphicsIndex(*def)) {
+                             if (const Prop* after = widget->find(name); after != nullptr) {
+                                 if (auto index = resolvedIndex(*after, *def, session.definition().graphics)) {
+                                     Value resolved = object({{"index", *index}});
+                                     addTableForms(resolved, *def, *index, session.definition().graphics);
+                                     r.value["resolved"] = resolved;
+                                 }
+                             }
+                         }
+                         return r;
                      }
                      session.notify(ChangeNotice::Kind::ParamsChanged, doc, layer->id, widget->id);
                      const Prop* after = widget->find(name);
                      Value out = object({{"layer", layer->id}, {"widget", widget->id}, {"name", name}, {"raw", after != nullptr ? after->raw : text}, {"value", after != nullptr ? toJson(after->value) : Value(nullptr)}});
-                     CommandResult r = CommandResult::success(out, "параметр " + name + " виджета " + std::to_string(widget->id) + " = " + text);
-                     const std::string ref = "layer=" + std::to_string(layer->id) + ", widget=" + std::to_string(widget->id);
+                     std::string message = "параметр " + name + " виджета " + std::to_string(widget->id) + " = " + text;
+                     if (isGraphicsIndex(*def) && after != nullptr) {
+                         if (auto index = resolvedIndex(*after, *def, session.definition().graphics)) {
+                             Value resolved = object({{"index", *index}});
+                             addTableForms(resolved, *def, *index, session.definition().graphics);
+                             out["resolved"] = resolved;
+                             message += " (" + std::string(displayType(*def)) + " " + std::to_string(*index) + (at(resolved, "name").is_string() ? ", " + at(resolved, "name").get<std::string>() : "") + ")";
+                         }
+                     }
+                     CommandResult r = CommandResult::success(out, message);
+                     const std::string ref = "widget=" + std::to_string(widget->id);
                      r.next.push_back({"param.get{" + ref + ", name=\"" + name + "\"}", "прочитать значение"});
-                     r.next.push_back({"screenshot{layer=" + std::to_string(layer->id) + "}", "снимок слоя"});
+                     r.next.push_back({"screenshot{}", "снимок слоя"});
                      return r;
                  });
 }

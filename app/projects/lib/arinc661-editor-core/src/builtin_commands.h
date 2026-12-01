@@ -10,6 +10,7 @@ void registerDfCommands(CommandRegistry& registry);
 void registerLayerCommands(CommandRegistry& registry);
 void registerWidgetCommands(CommandRegistry& registry);
 void registerParamCommands(CommandRegistry& registry);
+void registerGraphicsCommands(CommandRegistry& registry);
 void registerHistoryCommands(CommandRegistry& registry);
 void registerHelpCommands(CommandRegistry& registry);
 void registerScreenshotCommands(CommandRegistry& registry);

@@ -32,6 +32,7 @@ struct HistoryEntry {
     LayerId layer{0};          // the layer the change concerns (0: several or none)
     std::vector<Layer> before; // the layers of the document before the change (Change/Script)
     std::vector<Layer> after;  // the layers of the document after the change
+    int run{0};                // script run the entry belongs to (0: the user, 1, 2 ...: runs)
 
     [[nodiscard]] bool restores() const { return kind != EntryKind::Save && !after.empty(); }
     [[nodiscard]] Value toJson() const;
@@ -55,6 +56,8 @@ public:
     [[nodiscard]] bool empty() const { return entries_.empty(); }
     /// Changes after the last save entry (the "*" of the tab).
     [[nodiscard]] bool modified() const { return position_ != lastSave_; }
+    /// Makes the document count as modified (its file differs from it).
+    void markModified() { lastSave_ = -1; }
     [[nodiscard]] bool canUndo() const { return position_ > 0 && !pending_; }
     [[nodiscard]] bool canRedo() const { return position_ < static_cast<std::ptrdiff_t>(entries_.size()) && !pending_; }
     [[nodiscard]] const std::vector<HistoryEntry>& entries() const { return entries_; }
@@ -62,6 +65,16 @@ public:
     [[nodiscard]] const HistoryEntry* pending() const { return pending_ ? &*pending_ : nullptr; }
     [[nodiscard]] std::size_t maxEntries() const { return maxEntries_; }
     void setMaxEntries(std::size_t max) { maxEntries_ = max; }
+
+    /// The script run the next entries belong to (0: none; the GUI and the
+    /// commands of a user never set it).
+    void setRun(int run) { run_ = run; }
+    [[nodiscard]] int run() const { return run_; }
+    /// While a script runs, the entries a change pushes over the redo branch
+    /// are kept apart, so a failed run puts them back.
+    void preserveRedo(bool preserve) { preserveRedo_ = preserve; }
+    /// Forgets the redo branch kept apart (the run ended well).
+    void dropStash() { stash_.clear(); }
 
     /// Opens an entry whose `before` is the state before the change; the caller
     /// makes the change, then commit() or rollback() follows. Navigation is
@@ -82,6 +95,13 @@ public:
     /// Records a save: an entry without states; the document is no longer modified.
     std::ptrdiff_t markSaved(std::string command, std::string description, Value params);
 
+    /// Takes back everything run `run` changed: its entries leave the list,
+    /// the redo branch it pushed over comes back, the document goes to the
+    /// state of `position`. Returns the layers to put back (nullptr: none).
+    const std::vector<Layer>* rollbackRun(int run, std::ptrdiff_t position);
+    /// Indices of the entries of run `run`, in order.
+    [[nodiscard]] std::vector<std::ptrdiff_t> entriesOfRun(int run) const;
+
     /// {entries: [{index, time, command, kind, description, layer, modifies}], position, current, modified}
     [[nodiscard]] Value toJson() const;
 
@@ -90,14 +110,18 @@ public:
 
 private:
     void truncateRedo();
+    void renumber();
     /// The state of the document after `count` entries were applied.
     [[nodiscard]] const std::vector<Layer>* stateAfter(std::ptrdiff_t count) const;
 
     std::vector<HistoryEntry> entries_;
+    std::vector<HistoryEntry> stash_;   // redo entries a running script pushed over
     std::optional<HistoryEntry> pending_;
     std::ptrdiff_t position_{0}; // entries_[0 .. position_) are applied
     std::ptrdiff_t lastSave_{0}; // position at the last save
     std::size_t maxEntries_{200};
+    int run_{0};
+    bool preserveRedo_{false};
 };
 
 } // namespace arinc661::editor

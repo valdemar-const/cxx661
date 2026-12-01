@@ -7,7 +7,9 @@
 #include <boost/asio.hpp>
 
 #include <chrono>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include "arinc661/editor/editor.h"
@@ -234,6 +236,130 @@ TEST(Server, CommandsRunOnTheQueueThread)
     EXPECT_EQ(batch.size(), 2u);
     EXPECT_EQ(at(batch.at(0), "id"), 3);
     server.stop();
+}
+
+TEST(Server, EvalScriptRollsBackUnlessKeepChanges)
+{
+    Editor editor;
+    RpcServer server;
+    server.setHandler([&editor](const Request& request) { return (*editor.api)(request); });
+    std::string error;
+    ASSERT_TRUE(server.start("127.0.0.1", {freePort()}, error)) << error;
+    // the sample of the repository is opened read-only here (nothing is saved)
+    editor.session->setBaseDirectory(std::filesystem::path(J661_APP_DIR));
+    editor.session->allowDirectory(std::filesystem::path(J661_APP_DIR) / "sampleFiles");
+    const Value opened = parseJson(post(server.port(), R"({"jsonrpc":"2.0","id":1,"method":"df.open","params":{"path":"sampleFiles/ARINC_WidgetSet1.xml"}})"), error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_EQ(at(at(opened, "result"), "ok"), true) << dump(opened);
+    const std::int64_t layer = at(at(at(opened, "result"), "data"), "shown_layer").get<std::int64_t>();
+    const std::string source = "widget.add{layer=" + std::to_string(layer) + ", type=\"A661_PUSH_BUTTON\"}\n"
+                               "widget.add{layer=" + std::to_string(layer) + ", type=\"A661_NOPE\"}";
+    const auto eval = [&](bool keepChanges) {
+        Value params = object({{"source", source}});
+        if (keepChanges) params["keep_changes"] = true;
+        const Value request = object({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "eval_script"}, {"params", params}});
+        return parseJson(post(server.port(), dump(request)), error);
+    };
+    // the default: the widget goes back, no entry, the history stays whole
+    Value answer = eval(false);
+    ASSERT_TRUE(error.empty()) << error;
+    const Value& rolled = at(answer, "result");
+    EXPECT_EQ(at(rolled, "ok"), false);
+    EXPECT_EQ(at(rolled, "rolled_back"), true) << dump(rolled);
+    EXPECT_EQ(at(rolled, "undone").size(), 1u);
+    EXPECT_TRUE(at(rolled, "history_entry").is_null());
+    EXPECT_EQ(at(rolled, "code"), "NOT_FOUND");
+    EXPECT_NE(at(rolled, "hint").get<std::string>().find("откатил"), std::string::npos);
+    EXPECT_GT(at(rolled, "instructions").get<std::int64_t>(), 0);
+    EXPECT_EQ(editor.session->documents().front()->history.size(), 0u);
+    // keep_changes = true: the changes stay, the entry is named
+    answer = eval(true);
+    ASSERT_TRUE(error.empty()) << error;
+    const Value& kept = at(answer, "result");
+    EXPECT_EQ(at(kept, "ok"), false);
+    EXPECT_EQ(at(kept, "rolled_back"), false) << dump(kept);
+    EXPECT_TRUE(at(kept, "history_entry").is_number_integer());
+    EXPECT_EQ(at(kept, "kept").size(), 1u);
+    EXPECT_NE(at(kept, "hint").get<std::string>().find("undo() вернёт всё"), std::string::npos);
+    EXPECT_EQ(editor.session->documents().front()->history.size(), 1u);
+    // a Lua error answers the same fields (a nil field suggests the right command)
+    const Value nilField = parseJson(post(server.port(), R"({"jsonrpc":"2.0","id":3,"method":"eval_script","params":{"source":"widgets.get{widget=51}"}})"), error);
+    const Value& nil = at(nilField, "result");
+    EXPECT_EQ(at(nil, "code"), "RUNTIME");
+    EXPECT_EQ(at(nil, "suggest").at(0), "widget.get");
+    EXPECT_NE(at(nil, "hint").get<std::string>().find("widget.get"), std::string::npos);
+    // an argument that did not apply: warnings
+    const Value line = parseJson(post(server.port(), R"({"jsonrpc":"2.0","id":4,"method":"widget.add","params":{"layer":)" + std::to_string(layer) +
+                                                          R"(,"type":"A661_GP_LINE","x":100}})"), error);
+    EXPECT_EQ(at(at(line, "result"), "ok"), true) << dump(line);
+    ASSERT_EQ(at(at(line, "result"), "warnings").size(), 1u);
+    EXPECT_EQ(at(at(at(line, "result"), "warnings").at(0), "param"), "x");
+    EXPECT_EQ(at(at(at(line, "result"), "warnings").at(0), "correct"), "PosXStart");
+    server.stop();
+}
+
+/// A main thread that never answers (a modal dialog): the dispatcher answers code TIMEOUT, not a protocol error.
+TEST(Dispatcher, ABusyMainThreadAnswersTimeout)
+{
+    CdsDefinition definition;
+    definition.catalog = &WidgetCatalog::forSupplement(6);
+    definition.supplement = 6;
+    EditorSession session(definition);
+    CommandRegistry registry;
+    registerBuiltinCommands(registry);
+    // a queue that keeps its tasks until release()
+    struct Blocking final : MainThreadQueue {
+        std::mutex mutex;
+        std::vector<std::function<void()>> tasks;
+        std::size_t letThrough{0};
+        void post(std::function<void()> task) override
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (letThrough > 0) {
+                --letThrough;
+                task();
+                return;
+            }
+            tasks.push_back(std::move(task));
+        }
+        void release()
+        {
+            std::vector<std::function<void()>> run;
+            std::lock_guard<std::mutex> lock(mutex);
+            run.swap(tasks);
+            for (auto& t : run) t();
+        }
+    } blocked;
+    arinc661::script::Limits limits;
+    limits.callTimeoutMs = 30;
+    ScriptRuntime script(registry, session, blocked, limits);
+    ApiDispatcher api(registry, session, blocked, &script);
+    api.setCallTimeout(std::chrono::milliseconds(30));
+    Request request;
+    request.id = 1;
+    request.method = "widget.add";
+    request.params = object({{"type", "A661_PANEL"}});
+    // the task stays queued; the answer has the fields of any error
+    const Value answer = api(request);
+    EXPECT_EQ(at(answer, "ok"), false);
+    EXPECT_EQ(at(answer, "code"), "TIMEOUT");
+    EXPECT_NE(at(answer, "message").get<std::string>().find("widget.add"), std::string::npos);
+    EXPECT_NE(at(answer, "hint").get<std::string>().find("widget.add{"), std::string::npos) << dump(answer);
+    EXPECT_FALSE(at(answer, "next").is_null());
+    // the command runs when the thread is free: the copies it holds are its own
+    blocked.release();
+    EXPECT_TRUE(session.documents().empty()); // nothing was open: the command answered NO_DOCUMENT on the main thread
+    // a script whose begin cannot be delivered is not started
+    blocked.letThrough = 0;
+    Request eval;
+    eval.id = 2;
+    eval.method = "eval_script";
+    eval.params = object({{"source", "return 1"}});
+    const Value scripted = api(eval);
+    EXPECT_EQ(at(scripted, "code"), "TIMEOUT");
+    EXPECT_EQ(at(scripted, "rolled_back"), false);
+    blocked.release();
+    EXPECT_FALSE(session.inScript());
 }
 
 TEST(Server, EvalScriptAndScreenshot)

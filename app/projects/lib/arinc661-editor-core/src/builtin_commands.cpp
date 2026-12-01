@@ -1,8 +1,11 @@
 // The commands of the editor over the opened Definition File: categories, the
-// df and layers groups. Every command describes itself (summary, typed
-// parameters, example); the handlers change the model only through the change
-// protocol of the session (snapshot, history entry, notification), so the GUI,
-// Lua and the RPC server behave identically and every change can be undone.
+// df, layers and graphics groups. Every command describes itself (summary,
+// typed parameters, the keys of its answer, an example); the handlers change
+// the model only through the change protocol of the session (snapshot,
+// history entry, notification), so the GUI, Lua and the RPC server behave
+// identically and every change can be undone. The examples need no
+// identifiers of a particular DF: a call without `layer` takes the shown
+// layer, and a widget an example needs is created inside the example.
 #include "command_helpers.h"
 #include "builtin_commands.h"
 
@@ -16,26 +19,32 @@ void registerBuiltinCommands(CommandRegistry& registry)
                           "Открыть, создать, сохранить и проверить Definition File. DF — XML-файл ARINC 661: a661_df → a661_layer "
                           "(идентификатор, приложение, контекст, размер в 1/100 мм) → виджеты a661_widget с параметрами."});
     registry.addCategory({"layers", "Слои",
-                          "Слои DF: список, параметры, добавить, изменить, удалить. Слой — страница дисплея одного приложения."});
+                          "Слои DF: список, параметры, добавить, изменить, удалить. Слой — страница дисплея одного приложения. "
+                          "Без layer команда берёт показанный слой."});
     registry.addCategory({"widgets", "Виджеты",
                           "Виджеты слоя: перечень типов каталога, дерево и список виджетов слоя, добавить, переместить, "
                           "переименовать, удалить, прочитать. Типы — имена ARINC 661 (A661_PUSH_BUTTON ...), перечень: widgets.list()."});
     registry.addCategory({"params", "Параметры",
                           "Параметры виджетов: прочитать, записать, перечень с типами и допустимыми значениями. Значения "
-                          "проверяются по каталогу виджетов (тип, перечислители A661_*, диапазон supplement)."});
+                          "проверяются по каталогу виджетов (тип, перечислители A661_*, диапазон supplement); цвет, шрифт и "
+                          "стиль линии принимают имя из таблицы графики или индекс."});
+    registry.addCategory({"graphics", "Графика",
+                          "Таблицы графики из DefGraphics.xml (цвета, шрифты, стили линий, клиппинги, мигания, частоты): "
+                          "имена и индексы, которые принимают параметры виджетов. describe(\"colors\") описывает то же."});
     registry.addCategory({"history", "История",
                           "История изменений DF: undo, redo (по одной или нескольким записям), переход к любой записи, список "
-                          "записей. Один запуск скрипта — одна запись."});
+                          "записей. Один запуск скрипта — одна запись; ошибочный запуск откатывается целиком."});
     registry.addCategory({"help", "Справка",
                           "hello, help, describe: как устроен API, что делает команда, тип или параметр. Ответы с подсказками "
                           "собираются из реестра команд и каталога виджетов."});
     registry.addCategory({"screenshot", "Снимок",
-                          "Снимок предпросмотра слоя (PNG) — отрисовка вне экрана, как --screenshot."});
+                          "Снимок предпросмотра слоя (PNG) — отрисовка вне экрана: весь слой или прямоугольник, в заданном масштабе."});
 
     registerDfCommands(registry);
     registerLayerCommands(registry);
     registerWidgetCommands(registry);
     registerParamCommands(registry);
+    registerGraphicsCommands(registry);
     registerHistoryCommands(registry);
     registerHelpCommands(registry);
     registerScreenshotCommands(registry);
@@ -54,7 +63,7 @@ void registerDfCommands(CommandRegistry& registry)
                   "Default_1, ... Файл создаётся при первом сохранении (df.save{path=...}). Открывается как новая вкладка редактора "
                   "и становится текущим. История изменений начинается заново.",
                   {{"name", ParamType::String, false, "имя DF (необязательно)", {}, "", "\"Default\""}},
-                  "df.new{}", false, {"df.open", "df.save", "layer.add"}},
+                  documentKeys(), "df.new{}", false, {"df.open", "df.save", "layer.add"}},
                  [](EditorSession& session, const Value& args) {
                      std::string error;
                      Document* doc = session.newDocument(stringOr(args, "name", ""), &error);
@@ -62,7 +71,7 @@ void registerDfCommands(CommandRegistry& registry)
                      Value out = doc->toJson();
                      out["file"] = nullptr;
                      CommandResult r = CommandResult::success(out, "создан DF " + doc->name + " со слоем " + std::to_string(doc->shownLayer));
-                     r.next.push_back({"widget.add{layer=" + std::to_string(doc->shownLayer) + ", type=\"A661_PUSH_BUTTON\"}", "добавить виджет"});
+                     r.next.push_back({"widget.add{type=\"A661_PUSH_BUTTON\"}", "добавить виджет в показанный слой"});
                      r.next.push_back({"df.save{path=\"" + doc->name + ".xml\"}", "сохранить"});
                      return r;
                  });
@@ -71,6 +80,11 @@ void registerDfCommands(CommandRegistry& registry)
                   "Открыть Definition File (XML) из файла. Путь относительный — от корня приложения. Уже открытый файл становится "
                   "текущим. История изменений начинается заново. Файл должен лежать в разрешённом каталоге (настройки [script].dirs).",
                   {{"path", ParamType::String, true, "путь к файлу DF", {}, "", "\"sampleFiles/ARINC_WidgetSet1.xml\""}},
+                  [&] {
+                      std::vector<ResultKey> keys = documentKeys();
+                      keys.push_back(key("layer_details", kArray, "слои: [{id, name, appli_id, context, width, height, widgets, visible, active}]"));
+                      return keys;
+                  }(),
                   "df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}", false, {"df.list", "df.save", "layers.list"}},
                  [](EditorSession& session, const Value& args) {
                      std::string error;
@@ -86,9 +100,8 @@ void registerDfCommands(CommandRegistry& registry)
                      for (const Layer* layer : session.layers(*doc)) layers.push_back(layerSummary(*layer, widgetCount(*layer)));
                      out["layer_details"] = layers;
                      CommandResult r = CommandResult::success(out, "открыт DF " + doc->name + ": " + std::to_string(layers.size()) + " слой(я)");
-                     const LayerId first = doc->shownLayer;
                      r.next.push_back({"layers.list{}", "слои DF"});
-                     r.next.push_back({"widgets.tree{layer=" + std::to_string(first) + "}", "дерево виджетов слоя " + std::to_string(first)});
+                     r.next.push_back({"widgets.tree{}", "дерево виджетов показанного слоя " + std::to_string(doc->shownLayer)});
                      return r;
                  });
 
@@ -97,7 +110,8 @@ void registerDfCommands(CommandRegistry& registry)
                   "после сохранения DF считается неизменённым.",
                   {{"path", ParamType::String, false, "путь (необязательно; сохранить как)", {}, "", "\"out/DF.xml\""},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "df.save{}", false, {"df.open", "history.list"}},
+                  {key("document", kString, "имя DF"), key("file", kString, "файл, куда записано"), key("modified", kBoolean, "остались ли несохранённые изменения")},
+                  "df.save{path=\"out/DF.xml\"}", false, {"df.open", "history.list"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -119,7 +133,8 @@ void registerDfCommands(CommandRegistry& registry)
                   "Закрыть DF (вкладку редактора). Изменённый DF закрывается только с force=true (сначала сохраните: df.save).",
                   {{"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""},
                    {"force", ParamType::Boolean, false, "закрыть без сохранения", {}, "", "false"}},
-                  "df.close{document=\"Default\"}", false, {"df.list", "df.save"}},
+                  {key("closed", kString, "имя закрытого DF")},
+                  "df.close{}", false, {"df.list", "df.save"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -137,6 +152,7 @@ void registerDfCommands(CommandRegistry& registry)
     registry.add({"df.list", "df", "Открытые DF",
                   "Перечень открытых Definition Files со слоями и признаком изменений; текущий помечен.",
                   {},
+                  {key("documents", kArray, "открытые DF: [{name, file, current, modified, layers, history_position}]")},
                   "df.list{}", false, {"df.current", "df.open"}},
                  [](EditorSession& session, const Value&) {
                      JsonArray docs;
@@ -160,6 +176,12 @@ void registerDfCommands(CommandRegistry& registry)
     registry.add({"df.current", "df", "Текущий DF",
                   "Текущий DF: имя, файл, слои, показанный слой, позиция в истории и признак изменений.",
                   {},
+                  [&] {
+                      std::vector<ResultKey> keys = documentKeys();
+                      keys.push_back(key("current", kBoolean, "всегда true"));
+                      keys.push_back(key("layer_details", kArray, "слои: [{id, name, appli_id, context, width, height, widgets, visible, active}]"));
+                      return keys;
+                  }(),
                   "df.current{}", false, {"df.list", "layers.list"}},
                  [](EditorSession& session, const Value&) {
                      Document* doc = session.current();
@@ -180,6 +202,9 @@ void registerDfCommands(CommandRegistry& registry)
                   "Проверка DF по каталогу виджетов: неизвестные типы, неизвестные параметры, значения не по типу, повторяющиеся "
                   "идентификаторы, виджет вне контейнера. Ошибки — то, что CDS не примет; предупреждения — то, что стоит проверить.",
                   {{"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("ok", kBoolean, "ошибок нет"), key("document", kString, "имя DF"), key("layers", kInteger, "число слоёв"),
+                   key("widgets", kInteger, "число виджетов"), key("errors", kArray, "ошибки: [{layer, widget, param?, message, suggest?}]"),
+                   key("warnings", kArray, "предупреждения: [{layer, widget, param, message, suggest}]")},
                   "df.validate{}", false, {"df.save", "describe"}},
                  [reg](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -248,6 +273,7 @@ void registerLayerCommands(CommandRegistry& registry)
     registry.add({"layers.list", "layers", "Слои DF",
                   "Слои DF: идентификатор, имя, приложение, контекст, размер (1/100 мм), число виджетов.",
                   {{"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("document", kString, "имя DF"), key("layers", kArray, "слои: [{id, name, appli_id, context, width, height, widgets, visible, active}]")},
                   "layers.list{}", false, {"layer.get", "widgets.tree"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -257,15 +283,20 @@ void registerLayerCommands(CommandRegistry& registry)
                      for (const Layer* layer : session.layers(*doc)) layers.push_back(layerSummary(*layer, widgetCount(*layer)));
                      CommandResult r = CommandResult::success(object({{"document", doc->name}, {"layers", layers}}),
                                                               "слоёв в DF " + doc->name + ": " + std::to_string(layers.size()));
-                     if (!layers.empty()) r.next.push_back({"widgets.tree{layer=" + std::to_string(doc->shownLayer) + "}", "дерево виджетов слоя"});
+                     if (!layers.empty()) r.next.push_back({"widgets.tree{}", "дерево виджетов показанного слоя"});
                      return r;
                  });
 
     registry.add({"layer.get", "layers", "Слой",
                   "Параметры слоя (LayerId, ContextNumber, Width, Height, ...) и число виджетов.",
-                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "текущий слой"},
+                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "показанный слой"},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "layer.get{layer=1}", false, {"layers.list", "layer.set"}},
+                  [&] {
+                      std::vector<ResultKey> keys = layerSummaryKeys();
+                      keys.push_back(key("params", kArray, "параметры слоя из DF: [{name, raw}]"));
+                      return keys;
+                  }(),
+                  "layer.get{}", false, {"layers.list", "layer.set"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -288,6 +319,8 @@ void registerLayerCommands(CommandRegistry& registry)
                    {"appli_id", ParamType::Integer, false, "приложение (ApplicationId)", {}, "", "1"},
                    {"context", ParamType::Integer, false, "номер контекста", {}, "", "0"},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("layer", kInteger, "идентификатор нового слоя"), key("name", kString, "имя"), key("width", kInteger, "ширина, 1/100 мм"),
+                   key("height", kInteger, "высота, 1/100 мм")},
                   "layer.add{name=\"Layer2\"}", true, {"layers.list", "layer.delete", "widget.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -326,9 +359,10 @@ void registerLayerCommands(CommandRegistry& registry)
 
     registry.add({"layer.delete", "layers", "Удалить слой",
                   "Удалить слой вместе с виджетами. Последний слой DF удалить нельзя.",
-                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "текущий слой"},
+                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "показанный слой"},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "layer.delete{layer=3}", true, {"layers.list", "layer.add"}},
+                  {key("deleted", kInteger, "идентификатор удалённого слоя")},
+                  "local r = layer.add{name=\"Temp\"}\nlayer.delete{layer=r.data.layer}", true, {"layers.list", "layer.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -353,14 +387,14 @@ void registerLayerCommands(CommandRegistry& registry)
 
     registry.add({"layer.set", "layers", "Изменить слой",
                   "Изменить имя, размер, приложение или контекст слоя.",
-                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "текущий слой"},
+                  {{"layer", ParamType::Integer, false, "идентификатор слоя", {}, "layers.list()", "показанный слой"},
                    {"name", ParamType::String, false, "новое имя", {}, "", "\"Main\""},
                    {"width", ParamType::Integer, false, "ширина, 1/100 мм", {}, "", "10000"},
                    {"height", ParamType::Integer, false, "высота, 1/100 мм", {}, "", "10000"},
                    {"appli_id", ParamType::Integer, false, "приложение", {}, "", "1"},
                    {"context", ParamType::Integer, false, "номер контекста", {}, "", "0"},
                    {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
-                  "layer.set{layer=1, name=\"Main\"}", true, {"layer.get", "layers.list"}},
+                  layerSummaryKeys(), "layer.set{name=\"Main\"}", true, {"layer.get", "layers.list"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
                      Document* doc = documentOf(session, args, &failure);
@@ -381,6 +415,57 @@ void registerLayerCommands(CommandRegistry& registry)
                      session.notify(ChangeNotice::Kind::LayersChanged, doc, layer->id);
                      return CommandResult::success(layerSummary(*layer, widgetCount(*layer)), "изменён слой " + std::to_string(layer->id));
                  });
+}
+
+// ---------------------------------------------------------------------------
+// graphics
+// ---------------------------------------------------------------------------
+
+void registerGraphicsCommands(CommandRegistry& registry)
+{
+    const auto add = [&](const char* name, const char* summary, const char* description, const char* paramDescription) {
+        const std::string command = std::string("graphics.") + name;
+        registry.add({command, "graphics", summary, description,
+                      {{"name", ParamType::String, false, paramDescription, {}, "", "вся таблица"}},
+                      {key("table", kString, "имя таблицы"), key("count", kInteger, "число записей"), key("default", kInteger, "индекс по умолчанию", true),
+                       key("entries", kArray, "записи таблицы: [{index, name, ...}]")},
+                      command + "{}", false, {"describe", "param.set"}},
+                     [name](EditorSession& session, const Value& args) {
+                         const std::string filter = stringOr(args, "name", "");
+                         const std::optional<GraphicsTable> table = graphicsTable(session.definition().graphics, name, filter);
+                         if (!table.has_value()) {
+                             return CommandResult::failure("NOT_FOUND", "таблицы '" + std::string(name) + "' нет в графике", "таблицы: describe(\"colors\"), describe(\"fonts\"), describe(\"line_styles\")");
+                         }
+                         Value out = object({{"table", table->name}, {"count", table->entries.size()}, {"entries", table->entries}});
+                         if (table->defaultIndex != 0) out["default"] = table->defaultIndex;
+                         CommandResult r = CommandResult::success(out, "записей в таблице " + table->title + ": " + std::to_string(table->entries.size()) +
+                                                                      (filter.empty() ? "" : " (фильтр \"" + filter + "\")"));
+                         if (!table->entries.empty() && !filter.empty()) {
+                             const std::string use = tableUseExample(session, *table);
+                             if (!use.empty()) r.next.push_back({use, "использовать запись"});
+                         } else if (table->entries.empty()) {
+                             std::vector<std::string> names;
+                             const GraphicsTable all = *graphicsTable(session.definition().graphics, name);
+                             for (const Value& e : all.entries) names.push_back(stringOr(e, "name", ""));
+                             std::vector<std::string> suggests = closest(filter, names, 3, 40.0);
+                             if (!suggests.empty()) {
+                                 r.suggests = suggests;
+                                 r.message += "; возможно, вы имели в виду " + joinNames(suggests);
+                             }
+                         }
+                         r.next.push_back({"param.set{widget=1, name=\"ColorIndex\", value=\"" + (filter.empty() ? "red" : filter.substr(0, 8)) + "\"}", "задать цвет по имени"});
+                         return r;
+                     });
+    };
+    add("colors", "Цвета", "Таблица цветов из DefGraphics.xml: имя, индекс, RGB. Параметры ColorIndex и FillIndex принимают имя или индекс; "
+                           "params.list возвращает оба значения.", "имя или индекс цвета (необязательно)");
+    add("fonts", "Шрифты", "Таблица шрифтов из DefGraphics.xml: имя, индекс, размер в пунктах, начертание, семейство. Параметр Font принимает имя или индекс.",
+        "имя или индекс шрифта (необязательно)");
+    add("line_styles", "Стили линий", "Таблица стилей линий из DefGraphics.xml (LineStyleIndex): имя, индекс, толщина, штрих.",
+        "имя или индекс стиля (необязательно)");
+    add("clippings", "Клиппинги", "Таблица клиппингов из DefGraphics.xml: имя, индекс, путь.", "имя или индекс клиппинга (необязательно)");
+    add("blinkings", "Мигания", "Таблица миганий из DefGraphics.xml: имя, индекс, схема (мс).", "имя или индекс мигания (необязательно)");
+    add("frequencies", "Частоты", "Таблица частот анимации из DefGraphics.xml: имя, индекс, задержка (мс).", "имя или индекс частоты (необязательно)");
 }
 
 } // namespace arinc661::editor

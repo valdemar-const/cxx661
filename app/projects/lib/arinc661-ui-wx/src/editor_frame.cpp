@@ -6,8 +6,10 @@
 #include "arinc661/wx/frames.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 
+#include <wx/base64.h>
 #include <wx/button.h>
 #include <wx/config.h>
 #include <wx/mstream.h>
@@ -220,6 +222,49 @@ bool suggestsContain(const ed::Value& result, const char* name)
     return false;
 }
 
+/// The answer of a screenshot without the picture itself (`data.png_base64`,
+/// `data.data_uri`): a failure line of a self-check stays readable.
+ed::Value withoutPicture(ed::Value answer)
+{
+    if (answer.is_object() && answer.contains("data") && answer["data"].is_object()) {
+        answer["data"].erase("png_base64");
+        answer["data"].erase("data_uri");
+    }
+    return answer;
+}
+
+/// The PNG of a screenshot answer (`data.png_base64`) as an image.
+std::optional<wxImage> screenshotImage(const ed::Value& answer)
+{
+    const std::string encoded = ed::stringOr(ed::at(answer, "data"), "png_base64", "");
+    if (encoded.empty()) return std::nullopt;
+    const wxMemoryBuffer bytes = wxBase64Decode(encoded.c_str(), encoded.size());
+    wxMemoryInputStream stream(bytes.GetData(), bytes.GetDataLen());
+    wxImage image;
+    if (!image.LoadFile(stream, wxBITMAP_TYPE_PNG) || !image.IsOk()) return std::nullopt;
+    return image;
+}
+
+/// The pixels of a screenshot picture: dark ones are text and frames of the
+/// widgets, light ones are the background of the layer.
+struct PictureStats {
+    long long dark = 0;
+    long long light = 0;
+    long long total = 0;
+};
+
+PictureStats pictureStats(const wxImage& image)
+{
+    PictureStats stats;
+    stats.total = static_cast<long long>(image.GetWidth()) * static_cast<long long>(image.GetHeight());
+    const unsigned char* rgb = image.GetData();
+    for (long long i = 0; i < stats.total; ++i, rgb += 3) {
+        if (rgb[0] < 64 && rgb[1] < 64 && rgb[2] < 64) ++stats.dark;
+        else if (rgb[0] > 180 && rgb[1] > 180 && rgb[2] > 180) ++stats.light;
+    }
+    return stats;
+}
+
 } // namespace
 
 EditorFrame::EditorFrame(const EditorConfig& config, const StartupOptions& startup)
@@ -253,36 +298,77 @@ bool EditorFrame::create()
     ed::registerBuiltinCommands(registry_);
     session_->onChange = [this](const ed::ChangeNotice& notice) { onChanged(notice); };
     // the screenshots of the API: the canvas of the layer draws off screen
-    session_->screenshotProvider = [this](const ed::ScreenshotRequest& request, std::string& png, int& width, int& height,
-                                          std::string& error) {
+    session_->screenshotProvider = [this](ed::ScreenshotRequest& request, std::string& png, int& width, int& height,
+                                          std::string& error, std::vector<ed::Warning>* warnings) {
         EditorTab* tab = tabForLayer(request.layer);
-        if (tab == nullptr) {
+        Layer* layer = definition_.findLayer(request.layer);
+        if (tab == nullptr || layer == nullptr) {
             error = "слой " + std::to_string(request.layer) + " не показан в окне редактора";
             return false;
         }
-        if (Layer* layer = definition_.findLayer(request.layer); layer != nullptr) showLayer(*tab, *layer);
-        wxImage image = tab->canvas->captureImage();
-        if (!image.IsOk()) {
-            error = "не удалось нарисовать слой (нет OpenGL)";
+        showLayer(*tab, *layer);
+        // the rectangle in layer units (the whole layer by default), cut to the layer
+        double x = static_cast<double>(request.x);
+        double y = static_cast<double>(request.y);
+        double w = request.width > 0 ? static_cast<double>(request.width) : static_cast<double>(layer->width) - x;
+        double h = request.height > 0 ? static_cast<double>(request.height) : static_cast<double>(layer->height) - y;
+        const auto warn = [&](const char* param, const std::string& message, const std::string& correct) {
+            if (warnings == nullptr) return;
+            ed::Warning warning;
+            warning.param = param;
+            warning.message = message;
+            warning.correct = correct;
+            warnings->push_back(std::move(warning));
+        };
+        if (x < 0.0 || y < 0.0 || x + w > static_cast<double>(layer->width) || y + h > static_cast<double>(layer->height)) {
+            const double x0 = std::clamp(x, 0.0, static_cast<double>(layer->width));
+            const double y0 = std::clamp(y, 0.0, static_cast<double>(layer->height));
+            const double x1 = std::clamp(x + w, 0.0, static_cast<double>(layer->width));
+            const double y1 = std::clamp(y + h, 0.0, static_cast<double>(layer->height));
+            warn("rect", "прямоугольник выходит за границы слоя " + std::to_string(layer->width) + " x " + std::to_string(layer->height) +
+                             ": снята часть [" + std::to_string(static_cast<long long>(x0)) + ", " + std::to_string(static_cast<long long>(y0)) + ", " +
+                             std::to_string(static_cast<long long>(x1 - x0)) + ", " + std::to_string(static_cast<long long>(y1 - y0)) + "]",
+                 "[" + std::to_string(static_cast<long long>(x0)) + ", " + std::to_string(static_cast<long long>(y0)) + ", " +
+                     std::to_string(static_cast<long long>(x1 - x0)) + ", " + std::to_string(static_cast<long long>(y1 - y0)) + "]");
+            x = x0;
+            y = y0;
+            w = x1 - x0;
+            h = y1 - y0;
+        }
+        if (w <= 0.0 || h <= 0.0) {
+            error = "прямоугольник не пересекается со слоем " + std::to_string(layer->width) + " x " + std::to_string(layer->height);
             return false;
         }
-        if (request.width > 0 && request.height > 0) {
-            // a rectangle in layer units: cut out of the picture of the whole layer
-            const wxRect whole = tab->canvas->layerRect(*definition_.findLayer(request.layer));
-            const double x = whole.GetWidth() > 0 ? static_cast<double>(image.GetWidth()) / whole.GetWidth() : 1.0;
-            const double y = whole.GetHeight() > 0 ? static_cast<double>(image.GetHeight()) / whole.GetHeight() : 1.0;
-            const int left = std::clamp(static_cast<int>(static_cast<double>(request.x) * x), 0, image.GetWidth() - 1);
-            const int top = std::clamp(static_cast<int>(static_cast<double>(request.y) * y), 0, image.GetHeight() - 1);
-            const int w = std::clamp(static_cast<int>(static_cast<double>(request.width) * x), 1, image.GetWidth() - left);
-            const int h = std::clamp(static_cast<int>(static_cast<double>(request.height) * y), 1, image.GetHeight() - top);
-            image = image.GetSubImage(wxRect(left, top, w, h));
+        // the scale: pixels per layer unit; without one the picture is as the canvas shows it
+        const bool natural = !(request.scale > 0.0);
+        double scale = natural ? tab->canvas->fitScale(*layer) : request.scale;
+        if (natural) scale = std::max(scale, 0.001);
+        // the picture is exactly w·scale x h·scale pixels; OpenGL caps the side and the memory caps the area
+        const int maxSide = std::min(tab->canvas->maxRenderSize(), 16384);
+        constexpr double kMaxPixels = 24.0 * 1024.0 * 1024.0;
+        const double area = w * scale * h * scale;
+        double capped = scale;
+        if (w * scale > static_cast<double>(maxSide)) capped = std::min(capped, static_cast<double>(maxSide) / w);
+        if (h * scale > static_cast<double>(maxSide)) capped = std::min(capped, static_cast<double>(maxSide) / h);
+        if (area > kMaxPixels) capped = std::min(capped, std::sqrt(kMaxPixels / (w * h)));
+        if (capped < scale) {
+            warn("scale", "размер картинки " + std::to_string(static_cast<long long>(w * scale)) + " x " + std::to_string(static_cast<long long>(h * scale)) +
+                              " пикселей превышает предел OpenGL; масштаб уменьшен", std::to_string(capped));
+            scale = capped;
         }
-        if (const Layer* layer = definition_.findLayer(request.layer); layer != nullptr && request.scale > 0.0) {
-            const wxRect whole = tab->canvas->layerRect(*layer);
-            const double natural = whole.GetWidth() > 0 ? static_cast<double>(image.GetWidth()) / static_cast<double>(whole.GetWidth()) : 0.0;
-            const double factor = request.scale / (natural > 0.0 ? natural : request.scale);
-            if (std::abs(factor - 1.0) > 0.001) image.Rescale(std::max(1, static_cast<int>(image.GetWidth() * factor)),
-                                                             std::max(1, static_cast<int>(image.GetHeight() * factor)), wxIMAGE_QUALITY_HIGH);
+        // what was drawn (the command reports it)
+        request.x = static_cast<std::int64_t>(x);
+        request.y = static_cast<std::int64_t>(y);
+        request.width = static_cast<std::int64_t>(w);
+        request.height = static_cast<std::int64_t>(h);
+        request.scale = scale;
+        // fonts follow the physical scale: 10000 units = 100 mm = 378 px at 96 dpi
+        const float textScale = natural ? 1.0F : static_cast<float>(scale / 0.0378);
+        wxImage image = tab->canvas->captureRegion(*layer, x, y, w, h, scale, scale, textScale);
+        if (!image.IsOk()) {
+            error = "не удалось нарисовать слой (нет OpenGL или размер " + std::to_string(static_cast<long long>(w * scale)) + " x " +
+                    std::to_string(static_cast<long long>(h * scale)) + " больше предела)";
+            return false;
         }
         wxMemoryOutputStream stream;
         if (!image.SaveFile(stream, wxBITMAP_TYPE_PNG)) {
@@ -333,6 +419,9 @@ bool EditorFrame::create()
     }
     if (smoke != nullptr && std::string_view(smoke) == "rpc") {
         CallAfter([this] { smokeRpc(); });
+    }
+    if (smoke != nullptr && std::string_view(smoke) == "feedback") {
+        CallAfter([this] { smokeFeedback(); });
     }
     return true;
 }
@@ -544,26 +633,10 @@ void EditorFrame::runConsoleScript(const std::string& source)
 
 void EditorFrame::smokeRpc()
 {
-    if (server_ == nullptr || !server_->running()) {
-        logger()->error("smoke: the management server did not start");
-        setStatusText("smoke: RPC FAILED");
-        return;
-    }
-    const std::string host = settings_.rpc.host;
-    const unsigned short port = server_->port();
-    setStatusText("smoke: rpc running...");
-    std::thread worker([this, host, port] {
-        auto report = [this](const std::string& line, bool ok) {
-            queue_->post([this, line, ok] {
-                logger()->info("smoke: {}", line);
-                if (!ok) logger()->error("smoke: FAILED: {}", line);
-            });
-        };
-        bool all = true;
-        auto check = [&all, &report](bool ok, const std::string& what, const ed::Value& result) {
-            report(ok ? what + ": ok" : what + ": FAILED: " + ed::dump(result), ok);
-            all = all && ok;
-        };
+    // the same way as the other self-checks: the lines go to the Output pane and to the standard output
+    runSmoke("rpc", [this](const SmokeCheck& check) {
+        const std::string host = settings_.rpc.host;
+        const unsigned short port = server_->port();
         const ed::Value hello = rpcResult(host, port, "hello", ed::Value::object());
         check(at(hello, "ok") == true && at(at(hello, "data"), "name") == "j661-editor", "hello", hello);
         const ed::Value described = rpcResult(host, port, "describe", ed::object({{"name", "A661_PUSH_BUTON"}}));
@@ -588,15 +661,165 @@ void EditorFrame::smokeRpc()
               "an error carries the hint and the suggestion", failed);
         // the screenshot needs the main thread: the request waits for it
         const ed::Value shot = rpcResult(host, port, "screenshot", ed::object({{"layer", std::atoi(layer.c_str())}}));
-        check(at(shot, "ok") == true && ed::stringOr(at(shot, "data"), "png_base64", "").size() > 100, "screenshot of the shown layer", shot);
-        queue_->post([this, all] {
-            logger()->info("smoke: rpc {}", all ? "ok" : "FAILED");
-            setStatusText(all ? "smoke: rpc ok" : "smoke: RPC FAILED");
+        check(at(shot, "ok") == true && ed::stringOr(at(shot, "data"), "png_base64", "").size() > 100, "screenshot of the shown layer", withoutPicture(shot));
+    });
+}
+
+/// Runs `checks` on a worker thread against the local server, logs every line
+/// and ends with "smoke: <name> ok" (or FAILED) in the Output pane.
+void EditorFrame::runSmoke(const char* name, std::function<void(const SmokeCheck&)> checks)
+{
+    if (server_ == nullptr || !server_->running()) {
+        logger()->error("smoke: the management server did not start");
+        setStatusText("smoke: FAILED");
+        return;
+    }
+    const std::string host = settings_.rpc.host;
+    const unsigned short port = server_->port();
+    setStatusText(wxString::FromUTF8(std::string("smoke: ") + name + " running..."));
+    std::thread worker([this, host, port, name = std::string(name), checks = std::move(checks)] {
+        struct Shared {
+            std::mutex mutex;
+            bool all = true;
+        };
+        auto shared = std::make_shared<Shared>();
+        SmokeCheck check = [this, shared, host, port](bool ok, const std::string& what, const ed::Value& result) {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->all = shared->all && ok;
+            const std::string line = what + (ok ? ": ok" : ": FAILED: " + ed::dump(result));
+            // the lines go to the Output pane and to the standard output (a headless run reads them there)
+            std::printf("smoke: %s\n", line.c_str());
+            std::fflush(stdout);
+            queue_->post([this, line, ok] {
+                logger()->info("smoke: {}", line);
+                if (!ok) logger()->error("smoke: FAILED: {}", line);
+            });
+        };
+        checks(check);
+        queue_->post([this, all = shared->all, name] {
+            logger()->info("smoke: {} {}", name, all ? "ok" : "FAILED");
+            setStatusText(wxString::FromUTF8("smoke: " + name + (all ? " ok" : " FAILED")));
             showOutputPane();
-            if (!all) logger()->error("smoke: rpc FAILED");
+            if (!all) logger()->error("smoke: {} FAILED", name);
         });
+        const std::string verdict = "smoke: " + name + (shared->all ? " ok" : " FAILED");
+        std::printf("%s\n", verdict.c_str());
+        std::fflush(stdout);
     });
     worker.detach();
+}
+
+void EditorFrame::smokeFeedback()
+{
+    runSmoke("feedback", [this](const SmokeCheck& check) {
+        // the sample: the shown layer holds a push button (51) and a rectangle (5) with ColorIndex
+        const ed::Value opened = rpcResult(settings_.rpc.host, server_->port(), "df.open", ed::object({{"path", "sampleFiles/ARINC_WidgetSet1.xml"}}));
+        check(at(opened, "ok") == true, "df.open sampleFiles/ARINC_WidgetSet1.xml", opened);
+        const std::string layer = std::to_string(at(at(opened, "data"), "shown_layer").get<std::int64_t>());
+        const auto call = [this](const std::string& method, ed::Value params) { return rpcResult(settings_.rpc.host, server_->port(), method, std::move(params)); };
+        const auto script = [&](const std::string& source, bool keepChanges = false) {
+            ed::Value params = ed::object({{"source", source}});
+            if (keepChanges) params["keep_changes"] = true;
+            return call("eval_script", params);
+        };
+        const auto countWidgets = [&]() -> int {
+            const ed::Value tree = call("widgets.tree", ed::object({{"layer", std::atoi(layer.c_str())}}));
+            std::function<std::size_t(const ed::Value&)> walk = [&](const ed::Value& list) -> std::size_t {
+                std::size_t count = 0;
+                for (const ed::Value& w : list) count += 1 + walk(at(w, "children"));
+                return count;
+            };
+            return static_cast<int>(walk(at(at(tree, "data"), "widgets")));
+        };
+        const int before = countWidgets();
+        // 1. an error in the middle: the changes of the run go back, the history stays whole
+        const std::string failing = "local r = widget.add{type=\"A661_PUSH_BUTTON\"}\n"
+                                    "param.set{widget=r.data.id, name=\"LabelString\", value=\"X\"}\n"
+                                    "widget.add{type=\"A661_POP_BUTON\"}";
+        const ed::Value rolled = script(failing);
+        check(at(rolled, "ok") == false && at(rolled, "rolled_back") == true && at(rolled, "undone").size() == 2 &&
+                  at(rolled, "history_entry").is_null() && at(rolled, "code") == "NOT_FOUND" && suggestsContain(rolled, "A661_PUSH_BUTTON"),
+              "a failed script is rolled back: rolled_back, undone, no history entry, code and suggest", rolled);
+        const int afterRollback = countWidgets();
+        check(afterRollback == before, "the widgets after the rollback: " + std::to_string(afterRollback) + " = " + std::to_string(before), rolled);
+        // 2. keep_changes = true: the changes stay, the answer names the entry and undo()
+        const ed::Value kept = script(failing, true);
+        check(at(kept, "ok") == false && at(kept, "rolled_back") == false && at(kept, "history_entry").is_number_integer() &&
+                  at(kept, "kept").size() == 2 && ed::stringOr(kept, "hint", "").find("undo() вернёт всё") != std::string::npos,
+              "keep_changes keeps the changes: history_entry, kept, hint with undo()", kept);
+        const ed::Value undone = script("undo()");
+        check(at(undone, "ok") == true && countWidgets() == before, "undo() takes the kept changes back", undone);
+        // 3. a field that does not exist: the same fields as a command error
+        const ed::Value nilField = script("local r = widgets.get{widget=51}\nreturn r");
+        check(at(nilField, "ok") == false && at(nilField, "code") == "RUNTIME" && suggestsContain(nilField, "widget.get") &&
+                  ed::stringOr(nilField, "hint", "").find("widget.get") != std::string::npos && at(nilField, "instructions").get<std::int64_t>() > 0,
+              "a nil field answers code, hint and suggest (widgets.get -> widget.get); instructions counted", nilField);
+        // 4. the wrong key of a table: a warning when it works, a hint with the keys when it fails
+        const ed::Value wrongKey = script("local r = df.current()\nlocal x = r.data.layer\nreturn x");
+        bool warned = false;
+        for (const ed::Value& w : at(wrongKey, "warnings")) {
+            if (ed::stringOr(w, "param", "") == "layer" && ed::stringOr(w, "message", "").find("нет ключа") != std::string::npos) warned = true;
+        }
+        check(at(wrongKey, "ok") == true && warned, "a missing key read comes in warnings", wrongKey);
+        const ed::Value nilKey = script("local r = df.current()\nlocal x = r.data.layer\nreturn x.y");
+        check(at(nilKey, "ok") == false && ed::stringOr(nilKey, "hint", "").find("нет ключа 'layer'") != std::string::npos &&
+                  suggestsContain(nilKey, "shown_layer"),
+              "the wrong key of a table: the hint lists the keys", nilKey);
+        // 5. the wrong number of arguments
+        const ed::Value argCount = script("undo(1, 2, 3)");
+        check(at(argCount, "ok") == false && at(argCount, "code") == "BAD_PARAM" && ed::stringOr(argCount, "hint", "").find("сигнатура") != std::string::npos,
+              "a wrong number of arguments answers the signature", argCount);
+        // 6. a rectangle at a scale: the size is exactly width·scale x height·scale
+        const ed::Value shot = call("screenshot", ed::object({{"layer", std::atoi(layer.c_str())}, {"rect", ed::JsonArray{0, 0, 4000, 2500}}, {"scale", 0.3}}));
+        check(at(shot, "ok") == true && at(at(shot, "data"), "width") == 1200 && at(at(shot, "data"), "height") == 750 &&
+                  ed::stringOr(at(shot, "data"), "png_base64", "").size() > 1000,
+              "screenshot{rect=[0,0,4000,2500], scale=0.3} is 1200 x 750", withoutPicture(shot));
+        // the pixels: the push button (51) and its label are drawn there, the picture is not blank
+        const std::optional<wxImage> picture = screenshotImage(shot);
+        const PictureStats stats = picture.has_value() ? pictureStats(*picture) : PictureStats{};
+        check(stats.dark >= 2000 && stats.light * 2 >= stats.total,
+              "the rectangle shows the button: " + std::to_string(stats.dark) + " dark pixels (label, frames) on " +
+                  std::to_string(stats.light) + " background pixels of " + std::to_string(stats.total),
+              withoutPicture(shot));
+        // the picture lies next to the window screenshot (shots/feedback-rect.png): look at it by eye
+        if (picture.has_value() && startup().screenshotMode()) {
+            std::filesystem::path file = startup().screenshot;
+            file.replace_filename(file.stem().string() + "-rect.png");
+            if (!picture->SaveFile(wxString::FromUTF8(file.string()), wxBITMAP_TYPE_PNG)) {
+                logger()->warn("smoke: the rectangle picture was not saved to {}", file.string());
+            }
+        }
+        // 7. the colour by name
+        const ed::Value colors = call("describe", ed::object({{"name", "colors"}}));
+        check(at(colors, "ok") == true && at(at(colors, "data"), "kind") == "table" && at(at(colors, "data"), "count").get<int>() >= 8, "describe(\"colors\") is the colour table", colors);
+        const ed::Value colored = call("param.set", ed::object({{"widget", 5}, {"name", "ColorIndex"}, {"value", "blue"}}));
+        check(at(colored, "ok") == true && at(at(at(colored, "data"), "resolved"), "index") == 9 && at(at(at(colored, "data"), "resolved"), "name") == "blue",
+              "param.set ColorIndex = \"blue\" resolves to index 9", colored);
+        const ed::Value listed = call("params.list", ed::object({{"widget", 5}}));
+        bool bothForms = false;
+        for (const ed::Value& p : at(at(listed, "data"), "params")) {
+            if (ed::stringOr(p, "name", "") == "ColorIndex" && at(p, "value") == 9 && at(at(p, "resolved"), "name") == "blue") bothForms = true;
+        }
+        check(at(listed, "ok") == true && bothForms, "params.list returns the index and the name of the colour", listed);
+        const ed::Value wrongColor = call("param.set", ed::object({{"widget", 5}, {"name", "ColorIndex"}, {"value", "yelow"}}));
+        check(at(wrongColor, "ok") == false && suggestsContain(wrongColor, "yellow") && ed::stringOr(wrongColor, "hint", "").find("colors") != std::string::npos,
+              "an unknown colour name gets the close names", wrongColor);
+        // 8. describe names the keys of data
+        const ed::Value described = call("describe", ed::object({{"name", "layers.list"}}));
+        bool layersKey = false;
+        for (const ed::Value& k : at(at(described, "data"), "data")) {
+            if (ed::stringOr(k, "name", "") == "layers" && ed::stringOr(k, "type", "") == "array") layersKey = true;
+        }
+        check(at(described, "ok") == true && layersKey, "describe(\"layers.list\") lists data.layers as an array", described);
+        // 9. x/y for a type without PosX: a warning, not silence
+        const ed::Value line = call("widget.add", ed::object({{"type", "A661_GP_LINE"}, {"x", 100}, {"y", 200}}));
+        bool positionWarning = false;
+        for (const ed::Value& w : at(line, "warnings")) {
+            if (ed::stringOr(w, "param", "") == "x" && ed::stringOr(w, "correct", "") == "PosXStart") positionWarning = true;
+        }
+        check(at(line, "ok") == true && positionWarning, "x/y for A661_GP_LINE come in warnings with the correct name", line);
+        script("undo()");
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -626,7 +849,13 @@ void EditorFrame::smokeLayout()
     logger()->info("smoke: layout restored: documents shown after a round trip={}, without an entry={}, after a reset={}",
                    roundTrip, withoutEntry, reset);
     if (!roundTrip || !withoutEntry || !reset) logger()->error("smoke: the layout restore hides a pane");
-    setStatusText(roundTrip && withoutEntry && reset ? "smoke: layout ok" : "smoke: LAYOUT BROKEN");
+    // the standard output too: a run without a screen reads the verdict there
+    const bool ok = roundTrip && withoutEntry && reset;
+    std::printf("smoke: layout restored: documents shown after a round trip=%s, without an entry=%s, after a reset=%s\n",
+                roundTrip ? "true" : "false", withoutEntry ? "true" : "false", reset ? "true" : "false");
+    std::printf("smoke: layout %s\n", ok ? "ok" : "FAILED");
+    std::fflush(stdout);
+    setStatusText(ok ? "smoke: layout ok" : "smoke: LAYOUT BROKEN");
 }
 
 void EditorFrame::smokeEdit()

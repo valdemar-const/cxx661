@@ -1,15 +1,35 @@
 # Handoff
 
-DONE (turn 6, 2026-12-01 ~17:30 MSK): the request of feed item 278 (a command layer with history, Lua inside the editor, a local management server, an MCP shim) is implemented end to end; the previous builder crashed mid-way (OpenCode 'Failed to execute statement') and this turn finished its work. 
+DONE (turn 7, 2026-12-01 ~21:20 MSK): request #304 (better agent feedback in the command layer, Lua and MCP shim) is finished and committed. The commit is 2eba22b. Hooks passed after README fixes: 4 long sentences, 4 grammar notes, 17 UTR/spell findings.
 
-New libraries: app/projects/lib/arinc661-editor-core (CommandRegistry + EditorSession + History + Suggester + AppSettings; builtins split in builtin_commands.cpp / builtin_widgets.cpp / builtin_help.cpp; helpers in src/command_helpers.h), arinc661-script (ScriptRuntime: sol2 3.5 + Lua 5.4.9 from the official tarball built by build/cmake/modules/3rdparty/lua.cmake, os/io/package sources not compiled, libs opened with luaL_requiref because sol2's open_libraries references every luaopen_*), arinc661-rpc (jsonrpc.cpp parser, server.cpp Boost.Asio HTTP listener with token + fallback ports, api.cpp ApiDispatcher: eval_script + every registry command by name). 
+The previous builder (paused at #310) had implemented items 1-9. This turn verified them live. The probe editor ran off screen on port 8699 via J661_SETTINGS. The turn also closed the gaps found:
 
-Find modules Findarinc661-editor-core/-script/-rpc.cmake; main.cmake adds them in order. GUI (arinc661-ui-wx): EditorFrame owns session_/registry_/script_/server_/queue_ (WxMainThreadQueue in app_support: wxTheApp->CallAfter); EditorTab holds editor::Document*; every edit goes through registry_.execute (widget.add/move/delete/rename, param.set, layer.add/delete, undo/redo, history.goto); a drag is beginGroup(text,'drag') … endGroup() = one entry (text names the widget and its new layer); GUI edits are refused while a script runs; openDocument/saveDocument take checkPolicy=false for the window (the [script].dirs policy is for scripts/RPC). 
+(a) The feedback smoke now checks the CONTENT of the rect screenshot. It counts 54614 dark pixels of the button label on the layer background. It saves shots/feedback-rect.png next to the window screenshot.
 
-New files api_panels.h/.cpp (HistoryPanel, ConsolePanel, SettingsDialog with 'Copy MCP config' = opencode V2 mcp.servers.j661-editor, protocol legacy); LayerCanvas got onDragEnded + pictureToPng; screenshotProvider renders the shown layer off screen (rect/scale by crop/rescale). Server address: Output pane, welcome page, status field 4. 
+(b) smokeRpc uses runSmoke and smokeLayout prints to stdout too. All three smokes are readable headless.
 
-MCP shim: app/tools/mcp-shim/mcp_shim.py (stdlib; initialize instructions = hello; tools eval_script/help/describe/screenshot; --port/--url/--token, J661_RPC_URL/J661_PORT/J661_TOKEN) — tested by piping JSON lines into it against a running editor. README: new section 'Слой команд, Lua, локальный сервер управления, MCP' (points 1–9, opencode config). 
+(c) Graphics table examples and next pointed at widget 1. That widget is the panel: no ColorIndex, Font or LineStyleIndex. Now tableUseExample() picks a widget of the shown layer with the parameter (label 55 for fonts). Without such a widget it picks a new A661_GP_RECTANGLE, A661_LABEL or A661_GP_LINE. line_styles has no DF parameter in the catalogue, so describe says 'read only' and offers graphics.line_styles{name=...}.
 
-Tests: ctest 5/5 (editor-core 30, script 14, rpc 10 incl. a real HTTP server), cargo build ok, rebuild_check passed (build + app-screenshot 1200x760). Self-check: J661_SMOKE=rpc j661-editor --screenshot x.png logs 'smoke: rpc ok' (hello, describe typo -> suggest, df.open sample, script add+param+print, undo, redo, error with hint, screenshot). 
+(d) 'у виджета X нет параметра' (param.set/get, widget.add params, describe) now names the types that have it. It puts a representative graphic primitive first (paramTypes()) and gives a working call. No next points back to the dead end.
 
-Traps: wxString::Format has no %td (crashes in wxFormatString::AsWChar) — use %lld or std::to_string; nlohmann brace-init Value x{nullptr} makes [null] (use Value x{} or parens); in the screenshot mode onClose must skip the save prompts (a modal dialog hung the rpc smoke); wxAUI panes docked Right stack vertically only with the same Row and different Position; the sample DF layers are not id 1 (56 etc.): take shown_layer from df.open. Verified only programmatically (no real mouse): the Console Run button, the History click, the settings dialog, drags (J661_SMOKE=edit), the shim through the opencode client itself. GUI not moved to the command layer: view state (zoom/pan/grid/snap), file dialogs (the save/open themselves go through the session), snapshot PNG, run server/client, help. Open: Look and Feel styles (unk_300a9a920a238204).
+(e) describe('StyleSet'/'PosX'/'ColorIndex') describes a parameter without a widget type (ParamAny: data.widgets, widget_count).
+
+(f) tools/check_examples.py also runs hello().data.start on the sample and on a new DF.
+
+Tests: editor-core 37, script 26, rpc 12, core 16, net 2 (ctest 5/5).
+
+Live-verified through JSON-RPC: all hello start calls, README examples, table examples, MCP shim (initialize instructions, tools/list, eval_script errors with hint/suggest/warnings, screenshot image). Verified only programmatically, no real mouse: everything in the GUI panels.
+
+Traps:
+- The Read tool's preview of big PNGs shows a 'TEXT' box that is not in the file. Crop to check.
+- Documents accumulate in the session: df.new never closes the previous DF. This is by design and safe for unsaved changes.
+- registry.execute takes a command NAME, not a Lua call.
+- CommandResult::success copies the value. Set r.value after it, not the local `out`.
+- The hook blocks on ANY finding in added lines, warnings included.
+
+Open: Look and Feel styles (unk_300a9a920a238204), unchanged.
+
+Ideas for next:
+- Close-document policy for agents (df.new accumulates tabs).
+- A 'wizard' next chain for building a DF from scratch.
+- LineStyleIndex in the catalogue if the standard has it.

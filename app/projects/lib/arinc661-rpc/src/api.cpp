@@ -1,6 +1,7 @@
 #include "arinc661/rpc/api.h"
 
 #include <future>
+#include <memory>
 
 #include "arinc661/editor/suggest.h"
 #include "arinc661/rpc/server.h"
@@ -40,26 +41,37 @@ Value ApiDispatcher::operator()(const Request& request) const
             return r.toJson();
         }
         const std::string name = stringOr(params, "name", "script");
+        // keep_changes = true: a failed run leaves its changes in the document
+        // (the answer names the history entry); the default rolls them back
+        const bool keepChanges = boolOr(params, "keep_changes", false);
         // the chunk runs here, on the server thread; its commands go to the main thread
-        return script_->run(source, name).toJson();
+        return script_->run(source, name, keepChanges).toJson();
     }
 
     // every other method is a command of the registry (hello, help, describe,
     // screenshot included); an unknown one answers with suggestions
-    std::promise<CommandResult> promise;
-    std::future<CommandResult> future = promise.get_future();
+    auto promise = std::make_shared<std::promise<CommandResult>>();
+    std::future<CommandResult> future = promise->get_future();
     const std::string method = request.method;
-    queue_.post([&registry = registry_, &session = session_, &promise, &method, &params] {
+    // the task carries its own copies: a late main thread never touches a gone scope
+    queue_.post([&registry = registry_, &session = session_, promise, method, params] {
         try {
-            promise.set_value(registry.execute(session, method, params));
+            promise->set_value(registry.execute(session, method, params));
         } catch (const std::exception& e) {
-            promise.set_value(CommandResult::failure("RUNTIME", std::string("исключение в команде ") + method + ": " + e.what(), "сообщите разработчику"));
+            promise->set_value(CommandResult::failure("RUNTIME", std::string("исключение в команде ") + method + ": " + e.what(), "сообщите разработчику"));
         } catch (...) {
-            promise.set_value(CommandResult::failure("RUNTIME", "неизвестное исключение в команде " + method, "сообщите разработчику"));
+            promise->set_value(CommandResult::failure("RUNTIME", "неизвестное исключение в команде " + method, "сообщите разработчику"));
         }
     });
     if (future.wait_for(timeout_) != std::future_status::ready) {
-        throw CallError(code::unavailable, "главный поток не ответил за " + std::to_string(timeout_.count()) + " мс: редактор занят (открыто модальное окно?)");
+        // the main thread is busy (a modal dialog): the same fields as any other error
+        const CommandSpec* spec = registry_.find(method);
+        CommandResult r = CommandResult::failure("TIMEOUT", "главный поток не ответил за " + std::to_string(timeout_.count()) +
+                                                            " мс: команда " + method + " не выполнена (открыто модальное окно?)",
+                                                 spec != nullptr ? "сигнатура: " + CommandRegistry::signature(*spec) + "; закройте модальное окно и повторите"
+                                                                 : "закройте модальное окно редактора и повторите");
+        r.next.push_back({"history.list{}", "история не изменилась этой командой"});
+        return r.toJson();
     }
     return future.get().toJson();
 }

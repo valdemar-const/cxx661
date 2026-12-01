@@ -62,18 +62,26 @@ struct ARINC661_RENDER_API RenderOptions {
     std::uint32_t highlightWidget{0}; // widget id to outline (selection in the tree)
     Color highlightColor{Color::yellow};
     bool pressedHighlight{true}; // draw pressed widgets with their "pressed" look
+    float textScale{1.0F};       // multiplies the pixel height of the table fonts (off-screen captures at a given scale)
 };
 
 /// Where a layer is drawn on the canvas (pixels) and how the layer maps to it.
 /// Where a layer is drawn on the canvas (pixels, origin top-left of the
 /// window). `canvasHeight` is the height of the GL framebuffer, needed to
-/// flip y for the GL viewport (origin bottom-left).
+/// flip y for the GL viewport (origin bottom-left). `originX`/`originY` and
+/// `unitsWidth`/`unitsHeight` name the part of the layer (in layer units) the
+/// viewport shows; zeros mean the whole layer. An off-screen capture of a
+/// rectangle at a given scale sets them (renderer units = pixels / scale).
 struct ARINC661_RENDER_API LayerViewport {
     int x{0};
     int y{0};
     int width{0};
     int height{0};
     int canvasHeight{0};
+    double originX{0.0};
+    double originY{0.0};
+    double unitsWidth{0.0};   // 0: layer.width
+    double unitsHeight{0.0};  // 0: layer.height
     [[nodiscard]] bool empty() const { return width <= 0 || height <= 0; }
 };
 

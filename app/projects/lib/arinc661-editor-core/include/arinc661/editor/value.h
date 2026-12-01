@@ -100,4 +100,18 @@ using JsonArray = Value::array_t;
     return !v.is_null();
 }
 
+/// Type name of a JSON value as the API spells it: array, object, string,
+/// integer, number, boolean, null.
+[[nodiscard]] inline std::string_view jsonTypeName(const Value& value)
+{
+    if (value.is_null()) return "null";
+    if (value.is_array()) return "array";
+    if (value.is_object()) return "object";
+    if (value.is_boolean()) return "boolean";
+    if (value.is_string()) return "string";
+    if (value.is_number_integer()) return "integer";
+    if (value.is_number_float()) return "number";
+    return "any";
+}
+
 } // namespace arinc661::editor
