@@ -5,7 +5,7 @@
   "target": {
     "kind": "none"
   },
-  "stack": "Rust + egui (eframe)",
+  "stack": "C++23 / CMake / wxWidgets 3.3.4",
   "status": "ready",
   "note": "Ready: all 2 checks pass. 1 question about the original is still open.",
   "created_ms": 1796039134189,
