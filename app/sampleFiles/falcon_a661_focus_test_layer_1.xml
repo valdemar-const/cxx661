@@ -1,0 +1,662 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="FocusTest1" library_version="0" supp_version="6">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="FocusTestLayer1" >
+    <model>
+      <prop name="LayerId" value="51" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="18521" />
+      <prop name="Width" value="18071" />
+    </model>
+    <a661_widget name="near" type="A661_BASIC_CONTAINER">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="500" />
+        <prop name="PosY" value="500" />
+      </model>
+      <a661_widget name="leftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="2" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="3889" />
+          <prop name="PosY" value="9737" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="Left" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="18" />
+              <entry value="19" />
+              <entry value="3" />
+              <entry value="17" />
+              <entry value="4" />
+              <entry value="13" />
+              <entry value="8" />
+              <entry value="12" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="topLeftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="3" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="3860" />
+          <prop name="PosY" value="10769" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="TopLeft" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="19" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="5" />
+              <entry value="13" />
+              <entry value="2" />
+              <entry value="12" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="editBoxNumeric" type="A661_EDIT_BOX_NUMERIC">
+        <model>
+          <prop name="WidgetIdent" value="4" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="6695" />
+          <prop name="PosY" value="9788" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="Value" value="0.0" />
+          <prop name="TicsCoarse" value="10.0" />
+          <prop name="TicsFine" value="1.0" />
+          <prop name="MinValue" value="0.0" />
+          <prop name="MaxValue" value="100.0" />
+          <prop name="LegendAreaSizeX" value="1000" />
+          <prop name="StartCursorPosByte" value="0" />
+          <prop name="MaxFormatStringLength" value="20" />
+          <prop name="MaxLegendStringLength" value="20" />
+          <prop name="LegendPosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="ReportAllChanges" value="A661_EDB_CHANGE_CONFIRMED" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LegendRemoved" value="A661_FALSE" />
+          <prop name="NumericKeyFlag" value="A661_TRUE" />
+          <prop name="CyclicFlag" value="A661_TRUE" />
+          <prop name="FormatString" value="###" />
+          <prop name="LegendString" value="" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="2" />
+              <entry value="0" />
+              <entry value="17" />
+              <entry value="0" />
+              <entry value="7" />
+              <entry value="0" />
+              <entry value="13" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+        <a661_extension type="A661_INITIAL_FOCUS_EXTENSION">
+          <model>
+            <prop name="InitialFocus" value="A661_TRUE" />
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="topButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="5" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="7011" />
+          <prop name="PosY" value="10769" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="Top" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="3" />
+              <entry value="0" />
+              <entry value="17" />
+              <entry value="0" />
+              <entry value="6" />
+              <entry value="10" />
+              <entry value="9" />
+              <entry value="8" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="topRightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="6" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="10187" />
+          <prop name="PosY" value="10794" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="TopRight" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="5" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="14" />
+              <entry value="15" />
+              <entry value="7" />
+              <entry value="13" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="rightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="7" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="10186" />
+          <prop name="PosY" value="9710" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="Right" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="4" />
+              <entry value="17" />
+              <entry value="6" />
+              <entry value="14" />
+              <entry value="16" />
+              <entry value="15" />
+              <entry value="10" />
+              <entry value="13" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="bottomLeftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="8" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="3864" />
+          <prop name="PosY" value="8652" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="BottomLeft" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="18" />
+              <entry value="19" />
+              <entry value="2" />
+              <entry value="17" />
+              <entry value="9" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="bottomButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="9" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="6986" />
+          <prop name="PosY" value="8676" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="Bottom" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="8" />
+              <entry value="3" />
+              <entry value="5" />
+              <entry value="6" />
+              <entry value="10" />
+              <entry value="0" />
+              <entry value="13" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="bottomRightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="10" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="10214" />
+          <prop name="PosY" value="8624" />
+          <prop name="SizeX" value="3000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="BottomRight" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="9" />
+              <entry value="17" />
+              <entry value="7" />
+              <entry value="14" />
+              <entry value="16" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+    </a661_widget>
+    <a661_widget name="far" type="A661_BASIC_CONTAINER">
+      <model>
+        <prop name="WidgetIdent" value="11" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="500" />
+        <prop name="PosY" value="500" />
+      </model>
+      <a661_widget name="farBottomLeftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="12" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="-187" />
+          <prop name="PosY" value="7354" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarBottomLeftButton" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="18" />
+              <entry value="3" />
+              <entry value="13" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farBottomButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="13" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="6139" />
+          <prop name="PosY" value="7540" />
+          <prop name="SizeX" value="4500" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="farBottom" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="12" />
+              <entry value="3" />
+              <entry value="9" />
+              <entry value="6" />
+              <entry value="15" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farTopRightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="14" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="13310" />
+          <prop name="PosY" value="11798" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarTopRight" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="17" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="16" />
+              <entry value="10" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farBottomRightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="15" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="13309" />
+          <prop name="PosY" value="7567" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarbottomRightButto" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="13" />
+              <entry value="6" />
+              <entry value="16" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farRightButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="16" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="13361" />
+          <prop name="PosY" value="9710" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarRightButton" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="7" />
+              <entry value="0" />
+              <entry value="14" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="15" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farTopButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="17" />
+          <prop name="Enable" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="6005" />
+          <prop name="PosY" value="11879" />
+          <prop name="SizeX" value="4500" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarTopButton" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="19" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="14" />
+              <entry value="10" />
+              <entry value="4" />
+              <entry value="8" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farLeftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="18" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="-317" />
+          <prop name="PosY" value="9763" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarLeftButton" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="19" />
+              <entry value="0" />
+              <entry value="2" />
+              <entry value="0" />
+              <entry value="12" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="farTopLeftButton" type="A661_PICTURE_PUSH_BUTTON">
+        <model>
+          <prop name="WidgetIdent" value="19" />
+          <prop name="Enable" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="-239" />
+          <prop name="PosY" value="11830" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NextFocusedWidget" value="0" />
+          <prop name="PictureReference" value="0" />
+          <prop name="MaxStringLength" value="30" />
+          <prop name="PicturePosition" value="A661_LEFT" />
+          <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FarTopLeftButton" />
+        </model>
+        <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+          <model>
+            <prop name="NumDirections" value="8" />
+            <arrayprop name="TabDirectionWidgetIdArray">
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="0" />
+              <entry value="17" />
+              <entry value="8" />
+              <entry value="18" />
+              <entry value="0" />
+            </arrayprop>
+          </model>
+        </a661_extension>
+      </a661_widget>
+      <a661_widget name="Rectangle" type="A661_GP_RECTANGLE">
+        <model>
+          <prop name="WidgetIdent" value="20" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_FALSE" />
+          <prop name="PosX" value="0" />
+          <prop name="PosY" value="0" />
+          <prop name="SizeX" value="100" />
+          <prop name="SizeY" value="100" />
+          <prop name="StyleSet" value="999" />
+          <prop name="ColorIndex" value="black" />
+          <prop name="Filled" value="A661_TRUE" />
+          <prop name="FillIndex" value="blue" />
+          <prop name="Halo" value="A661_FALSE" />
+        </model>
+      </a661_widget>
+      <a661_widget name="Label" type="A661_LABEL">
+        <model>
+          <prop name="WidgetIdent" value="21" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_FALSE" />
+          <prop name="PosX" value="13272" />
+          <prop name="PosY" value="9660" />
+          <prop name="SizeX" value="100" />
+          <prop name="SizeY" value="100" />
+          <prop name="RotationAngle" value="0.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="MotionAllowed" value="A661_TRUE" />
+          <prop name="Font" value="default" />
+          <prop name="ColorIndex" value="white" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="FULL" />
+        </model>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

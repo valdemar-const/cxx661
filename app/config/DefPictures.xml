@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pictures desc="DefPictures" baseURL=".">
+   <picture index="2" name="Ball" url="ball.jpg" />
+   <picture index="3" name="Hand" url="hand.png" size="stretched" />
+   <picture index="4" name="Warning" url="warning.png" size="proportionate" />
+   <picture index="5" name="Crocodile" url="crocodile.png"/>
+</pictures>
+

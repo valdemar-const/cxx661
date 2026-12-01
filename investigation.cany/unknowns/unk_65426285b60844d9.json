@@ -1,10 +1,10 @@
 {
   "id": "unk_65426285b60844d9",
-  "revision": 2,
+  "revision": 3,
   "question": "What exactly do the original j661 server, client and editor show and do (layout, panels, menus, config keys)?",
   "severity": "high",
   "domain": "features",
-  "status": "open",
+  "status": "resolved",
   "probes": [
     "Pictures of the three original windows taken by the person (the original must not be run by the builder)",
     "The person describes the main panels/menus they use",
@@ -12,5 +12,5 @@
   ],
   "evidence_for": [],
   "evidence_against": [],
-  "resolution": "Still open (clean room, no reference pictures). Built from the public ARINC 661 standard and the three launch shims (class names arinc661.server.swing.SwingServerWrapper, arinc661.client.ClientWrapper, arinc661.appli.ARINC661App; default config config/arincWindowClient1.properties): server = CDS simulator with widget tree, parameters and log; client = UA test tool sending layer commands and widget parameters, logging events; editor = Definition File editor with tree, property grid and XML preview. Wire details (command ids, parameter ids, header layout) and exact widget parameter names are the builder's best knowledge of the standard, not verified against the original."
+  "resolution": "Resolved by reading the original sources (the person's permission): the server console is a menu bar (Tools > Performance Options, Help > About), a connection panel [Disconnect/Connect toggle, UI combo] and the logger area (empty at start, lines prefixed 'SERVER: '), with one separate window per display of server.windows (title = display name, 10000 units = 378 px, black); the client is a 'Connexion' toolbar (Load, Connect), the tab 'Tree' with a layer/widget tree (root 'Layers'), the MessagePanel (tree root 'Message', Remove/Clear buttons, Send), the element panel (type + ID label, Messages list, 'Message <desc>' table Property/Value, Add) and the logger; the editor (800x700) has File/Editor/Runtime/Options/Tools/Help menus, File and Editor toolbars, DF tabs with a UI combo, tree + Property/Value table on the left and the graphical panel on the right, logger + status bar, and the 'Choose Widget' dialog grouped container/graphic/interactive/map/misc. Implemented this way in the wx layer (server_frame.cpp, client_frame.cpp, editor_frame.cpp); menu items without a counterpart yet (Search, Set Background, Settings, Convert, Undo/Redo) are listed in the summary."
 }

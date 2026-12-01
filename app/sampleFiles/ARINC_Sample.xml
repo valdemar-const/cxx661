@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="5">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="panel" type="A661_PANEL">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="10000" />
+        <prop name="SizeY" value="10000" />
+        <prop name="StyleSet" value="0" />
+      </model>
+      <a661_widget name="gpArcCircle" type="A661_GP_ARC_CIRCLE">
+        <model>
+          <prop name="WidgetIdent" value="2" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="0" />
+          <prop name="PosY" value="0" />
+          <prop name="StartAngle" value="-180.0" />
+          <prop name="EndAngle" value="180.0" />
+          <prop name="Radius" value="2000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="ColorIndex" value="black" />
+          <prop name="Filled" value="A661_FALSE" />
+          <prop name="FillIndex" value="DEFAULT" />
+          <prop name="Halo" value="A661_FALSE" />
+        </model>
+      </a661_widget>
+      <a661_widget name="gpPolyline" type="A661_GP_POLYLINE">
+        <model>
+          <prop name="WidgetIdent" value="3" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="StyleSet" value="0" />
+          <prop name="ColorIndex" value="blue" />
+          <prop name="Halo" value="A661_FALSE" />
+          <prop name="Closed" value="A661_FALSE" />
+          <prop name="MaxNumberOfVertices" value="20" />
+          <prop name="NumberOfVertices" value="4" />
+          <arrayprop name="Vertices">
+            <xyentry x="0" y="0" />
+            <xyentry x="1000" y="0" />
+            <xyentry x="1000" y="1000" />
+            <xyentry x="2000" y="1000" />
+          </arrayprop>
+        </model>
+      </a661_widget>
+      <a661_widget name="label" type="A661_LABEL">
+        <model>
+          <prop name="WidgetIdent" value="4" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="0" />
+          <prop name="PosY" value="0" />
+          <prop name="SizeX" value="2000" />
+          <prop name="SizeY" value="1000" />
+          <prop name="RotationAngle" value="45.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="MaxStringLength" value="20" />
+          <prop name="MotionAllowed" value="A661_TRUE" />
+          <prop name="Font" value="default" />
+          <prop name="ColorIndex" value="black" />
+          <prop name="Alignment" value="A661_CENTER" />
+          <prop name="LabelString" value="DEFAULT" />
+        </model>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

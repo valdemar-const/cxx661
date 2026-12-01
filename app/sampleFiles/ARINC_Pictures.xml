@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="2">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default_1" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="panel" type="A661_PANEL">
+      <model>
+        <prop name="WidgetIdent" value="2" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="10000" />
+        <prop name="SizeY" value="10000" />
+        <prop name="StyleSet" value="0" />
+      </model>
+      <a661_widget name="picture" type="A661_PICTURE">
+        <model>
+          <prop name="WidgetIdent" value="6" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="5000" />
+          <prop name="PosY" value="5000" />
+          <prop name="SizeX" value="500" />
+          <prop name="SizeY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="PictureReference" value="Warning" />
+        </model>
+      </a661_widget>
+      <a661_widget name="pictureAnimated" type="A661_PICTURE_ANIMATED">
+        <model>
+          <prop name="WidgetIdent" value="7" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="1000" />
+          <prop name="PosY" value="5000" />
+          <prop name="SizeX" value="4000" />
+          <prop name="SizeY" value="4000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="NumberOfPictures" value="3" />
+          <prop name="IndexOfFrequency" value="0" />
+          <prop name="LoopFlag" value="A661_FALSE" />
+          <prop name="AnimationFlag" value="A661_TRUE" />
+          <arrayprop name="PictureArray">
+            <entry value="2" />
+            <entry value="3" />
+            <entry value="4" />
+          </arrayprop>
+        </model>
+      </a661_widget>
+      <a661_widget name="symbol" type="A661_SYMBOL">
+        <model>
+          <prop name="WidgetIdent" value="1" />
+          <prop name="MotionAllowed" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="1000" />
+          <prop name="PosY" value="1000" />
+          <prop name="RotationAngle" value="0.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="SymbolReference" value="0" />
+          <prop name="ColorIndex" value="DEFAULT" />
+        </model>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

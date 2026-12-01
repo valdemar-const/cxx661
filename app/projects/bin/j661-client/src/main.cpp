@@ -1,6 +1,9 @@
-// j661-client: test User Application. Sends layer commands and widget
-// parameters to the CDS over TCP or UDP and logs the events it receives.
+// j661-client: the UA test tool. Loads the Definition Files of a CDS, lets
+// the user compose run-time messages (parameters, layer requests) and sends
+// them to the CDS; the events of the CDS are logged.
 #include <cstdio>
+#include <optional>
+
 #include <wx/frame.h>
 
 #include "arinc661/core/config.h"
@@ -36,7 +39,9 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
 
 class ClientApp final : public ToolkitApp {
 public:
-    ClientApp() : ToolkitApp("j661-client", "config/client.toml", [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
+    ClientApp()
+        : ToolkitApp("j661-client", "config/arincWindowClient1.properties",
+                     [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
     {
     }
 };

@@ -1,5 +1,9 @@
 // j661-server: ARINC 661 CDS simulator. Shows the layers of the Definition
-// Files with OpenGL and applies the commands the User Applications send.
+// Files in display windows (OpenGL) and applies the commands the User
+// Applications send; the console holds the connection panel and the logger.
+#include <cstdio>
+#include <optional>
+
 #include <wx/frame.h>
 
 #include "arinc661/core/config.h"
@@ -36,7 +40,9 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
 
 class ServerApp final : public ToolkitApp {
 public:
-    ServerApp() : ToolkitApp("j661-server", "config/server.toml", [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
+    ServerApp()
+        : ToolkitApp("j661-server", "config/arincWindowClient1.properties",
+                     [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
     {
     }
 };

@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="5">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="20000" />
+      <prop name="Width" value="20000" />
+    </model>
+    <a661_widget name="basicContainer" type="A661_BASIC_CONTAINER">
+      <model>
+        <prop name="WidgetIdent" value="10" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="7000" />
+        <prop name="PosY" value="3000" />
+      </model>
+      <a661_widget name="rotationContainer" type="A661_ROTATION_CONTAINER">
+        <model>
+          <prop name="WidgetIdent" value="11" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="CenterX" value="0" />
+          <prop name="CenterY" value="0" />
+          <prop name="RotationAngle" value="45.0" />
+        </model>
+        <a661_widget name="panel" type="A661_PANEL">
+          <model>
+            <prop name="WidgetIdent" value="1" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="10000" />
+            <prop name="SizeY" value="10000" />
+            <prop name="StyleSet" value="0" />
+          </model>
+          <a661_widget name="bottom_leftCircle" type="A661_GP_ARC_CIRCLE">
+            <model>
+              <prop name="WidgetIdent" value="2" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="0" />
+              <prop name="PosY" value="0" />
+              <prop name="StartAngle" value="0.0" />
+              <prop name="EndAngle" value="360.0" />
+              <prop name="Radius" value="1000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="lightGray" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="top_rightCircle" type="A661_GP_ARC_CIRCLE">
+            <model>
+              <prop name="WidgetIdent" value="3" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="10000" />
+              <prop name="PosY" value="10000" />
+              <prop name="StartAngle" value="0.0" />
+              <prop name="EndAngle" value="360.0" />
+              <prop name="Radius" value="1000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="black" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="bottom_rightCircle" type="A661_GP_ARC_CIRCLE">
+            <model>
+              <prop name="WidgetIdent" value="4" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="10000" />
+              <prop name="PosY" value="0" />
+              <prop name="StartAngle" value="0.0" />
+              <prop name="EndAngle" value="360.0" />
+              <prop name="Radius" value="1000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="red" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="top_leftCircle" type="A661_GP_ARC_CIRCLE">
+            <model>
+              <prop name="WidgetIdent" value="5" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="0" />
+              <prop name="PosY" value="10000" />
+              <prop name="StartAngle" value="0.0" />
+              <prop name="EndAngle" value="360.0" />
+              <prop name="Radius" value="1000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="blue" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="gpCrown" type="A661_GP_CROWN">
+            <model>
+              <prop name="WidgetIdent" value="6" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="5000" />
+              <prop name="PosY" value="5000" />
+              <prop name="StartAngle" value="0.0" />
+              <prop name="EndAngle" value="90.0" />
+              <prop name="InnerRadius" value="500" />
+              <prop name="OuterRadius" value="2000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="cyan" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="gpArcEllipse" type="A661_GP_ARC_ELLIPSE">
+            <model>
+              <prop name="WidgetIdent" value="7" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="1000" />
+              <prop name="PosY" value="1000" />
+              <prop name="SizeX" value="5000" />
+              <prop name="SizeY" value="3000" />
+              <prop name="StartAngle" value="45.001" />
+              <prop name="EndAngle" value="135.0" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="red" />
+              <prop name="Filled" value="A661_TRUE" />
+              <prop name="FillIndex" value="green" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="gpArcCircle" type="A661_GP_ARC_CIRCLE">
+            <model>
+              <prop name="WidgetIdent" value="8" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="3000" />
+              <prop name="PosY" value="6000" />
+              <prop name="StartAngle" value="45.0" />
+              <prop name="EndAngle" value="135.0" />
+              <prop name="Radius" value="2000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="blue" />
+              <prop name="Filled" value="A661_TRUE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+          <a661_widget name="gpRectangle" type="A661_GP_RECTANGLE">
+            <model>
+              <prop name="WidgetIdent" value="9" />
+              <prop name="Anonymous" value="A661_FALSE" />
+              <prop name="Visible" value="A661_TRUE" />
+              <prop name="PosX" value="1000" />
+              <prop name="PosY" value="1000" />
+              <prop name="SizeX" value="5000" />
+              <prop name="SizeY" value="3000" />
+              <prop name="StyleSet" value="0" />
+              <prop name="ColorIndex" value="lightGray" />
+              <prop name="Filled" value="A661_FALSE" />
+              <prop name="FillIndex" value="lightGray" />
+              <prop name="Halo" value="A661_FALSE" />
+            </model>
+          </a661_widget>
+        </a661_widget>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

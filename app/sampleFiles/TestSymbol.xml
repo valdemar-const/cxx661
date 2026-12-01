@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="ARINC_ExternalSymbols.xml" library_version="0" supp_version="6">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <symboltable>
+    <symboldefn name="Symbol1" >
+       <model>
+          <prop name="Id" value="10" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="CENTER LEFT" />
+            <prop name="Alignment" value="A661_LEFT" />
+            <prop name="RotationAngle" value="30.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol2" >
+       <model>
+          <prop name="Id" value="11" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="CENTER CENTER" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol3" >
+       <model>
+          <prop name="Id" value="12" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="CENTER RIGHT" />
+            <prop name="Alignment" value="A661_RIGHT" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol4" >
+       <model>
+          <prop name="Id" value="13" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="TOP LEFT" />
+            <prop name="Alignment" value="A661_TOP_LEFT" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol5" >
+       <model>
+          <prop name="Id" value="14" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="TOP CENTER" />
+            <prop name="Alignment" value="A661_TOP_CENTER" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol6" >
+       <model>
+          <prop name="Id" value="15" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="TOP RIGHT" />
+            <prop name="Alignment" value="A661_TOP_RIGHT" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol7" >
+       <model>
+          <prop name="Id" value="16" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="BOTTOM LEFT" />
+            <prop name="Alignment" value="A661_BOTTOM_LEFT" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol8" >
+       <model>
+          <prop name="Id" value="17" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="BOTTOM CENTER" />
+            <prop name="Alignment" value="A661_BOTTOM_CENTER" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol9" >
+       <model>
+          <prop name="Id" value="18" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="StringText" value="BOTTOM RIGHT" />
+            <prop name="Alignment" value="A661_BOTTOM_RIGHT" />
+            <prop name="RotationAngle" value="0.0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+  </symboltable>
+  <a661_layer name="testSymbols" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="Panel" type="A661_PANEL">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="10000" />
+        <prop name="SizeY" value="10000" />
+        <prop name="StyleSet" value="0" />
+      </model>
+      <a661_widget name="symbolText1" type="A661_SYMBOL">
+        <model>
+          <prop name="WidgetIdent" value="53" />
+          <prop name="MotionAllowed" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="5000" />
+          <prop name="PosY" value="5000" />
+          <prop name="RotationAngle" value="0.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="SymbolReference" value="Symbol2" />
+          <prop name="ColorIndex" value="red" />
+        </model>
+      </a661_widget>
+      <a661_widget name="gpRectangle" type="A661_GP_RECTANGLE">
+        <model>
+          <prop name="WidgetIdent" value="2" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="5000" />
+          <prop name="PosY" value="5000" />
+          <prop name="SizeX" value="2000" />
+          <prop name="SizeY" value="2000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="ColorIndex" value="DEFAULT" />
+          <prop name="Filled" value="A661_FALSE" />
+          <prop name="FillIndex" value="DEFAULT" />
+          <prop name="Halo" value="A661_FALSE" />
+        </model>
+      </a661_widget>
+      <a661_widget name="symbolText2" type="A661_SYMBOL">
+        <model>
+          <prop name="WidgetIdent" value="4" />
+          <prop name="MotionAllowed" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="3000" />
+          <prop name="PosY" value="3000" />
+          <prop name="RotationAngle" value="30.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="SymbolReference" value="Symbol2" />
+          <prop name="ColorIndex" value="blue" />
+        </model>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

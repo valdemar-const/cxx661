@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<graphicConfig version ="1">
+   <colors default="254">
+      <color index="254" name="DEFAULT" >
+         <colorPath r="255" g="175" b="175"/>
+      </color>
+      <color index="0" name="green">
+         <colorPath r="0" g="255" b="0"/>
+      </color>
+      <color index="2" name="lightGray">
+         <colorPath r="128" g="128" b="128"/>
+      </color>
+      <color index="3" name="white">
+         <colorPath r="255" g="255" b="255"/>
+      </color>
+      <color index="4" name="red">
+         <colorPath r="255" g="0" b="0"/>
+      </color>
+      <color index="5" name="yellow">
+         <colorPath r="255" g="255" b="0"/>
+      </color>
+      <color index="6" name="darkGreen">
+         <colorPath r="51" g="153" b="0"/>
+      </color>
+      <color index="7" name="cyan">
+         <colorPath r="0" g="255" b="255"/>
+      </color>
+      <color index="8" name="black">
+         <colorPath r="0" g="0" b="0"/>
+      </color>
+      <color index="9" name="blue">
+         <colorPath r="0" g="0" b="255"/>
+      </color>
+   </colors>
+   <fonts>
+      <font index="30" name="default" />
+      <font name="t1" index="1" size="12" />
+      <font name="t2" index="2" size="14" />
+      <font name="t3" index="3" size="10" >
+         <fontPath physicalName="Courier New"/>
+      </font>
+      <font name="t4" index="4" size="10" >
+         <fontPath physicalName="Courier New"/>
+      </font>
+      <font name="F1" index="5" size="10" bold="yes">
+         <fontPath physicalName="Monospaced"/>
+      </font>
+      <font name="F2" index="6" size="16" bold="yes">
+         <fontPath physicalName="Monospaced"/>
+      </font>
+      <font name="F3" index="7" size="20" bold="yes">
+         <fontPath physicalName="Monospaced"/>
+      </font>
+      <font name="F4" index="8" size="13" italic="yes" bold="yes">
+         <fontPath physicalName="Monospaced"/>
+      </font>
+   </fonts>
+   <lineStyles>
+      <style width="2" cap="round" join="round" />
+      <style name="line1" index="1" width="2" cap="round" join="round" />
+      <style name="plain" index="3" width="2" cap="round" join="round" />
+      <style name="dotted" index="2" width="3" cap="round" join="round" >
+         <dash dash="5,5" />
+      </style>
+   </lineStyles>
+   <clippings>
+      <clip name="Rectangle" index="1" path="r1000,1000,2000,2000" />
+      <clip name="Rectangle2" index="2" >
+         <clipPath path="r4000,4000,4000,3000" />
+         <clipPath path="r1000,1000,2000,1000" />
+      </clip>
+      <clip name="Circle" index="3" path="a5000,3000,3000,45,135" />
+      <clip name="RoundRectangle" index="4" path="round2000,3000,3000,4000,500,200" />
+      <clip name="Triangle" index="5" path="1000,0 4000,1000 3000,2000" />
+   </clippings>
+   <blinkings>
+      <blink name="default" index="1" scheme="500 500" />
+      <blink name="second" index="2" scheme="1000 500" />
+      <blink name="third" index="3" scheme="1000 1000" startAsVisible="false" />
+   </blinkings>
+   <frequencies>
+      <freq name="animated" index="0" delay="1000" />
+   </frequencies>
+</graphicConfig>

@@ -1,321 +1,462 @@
 #include "arinc661/core/config.h"
 
-#include <memory>
+#include <pugixml.hpp>
 #include <toml++/toml.hpp>
+
+#include <fstream>
+#include <sstream>
 
 #include "arinc661/core/definition_loader.h"
 #include "arinc661/core/logging.h"
 
 namespace arinc661 {
 
+namespace fs = std::filesystem;
+
+// --- Properties -----------------------------------------------------------------
+
+void Properties::set(std::string key, std::string value)
+{
+    for (auto& [k, v] : items_) {
+        if (k == key) {
+            v = std::move(value);
+            return;
+        }
+    }
+    items_.emplace_back(std::move(key), std::move(value));
+}
+
+std::optional<std::string> Properties::get(std::string_view key) const
+{
+    for (const auto& [k, v] : items_) {
+        if (k == key) return v;
+    }
+    return std::nullopt;
+}
+
+std::string Properties::get(std::string_view key, std::string_view fallback) const
+{
+    if (auto value = get(key)) return *value;
+    return std::string(fallback);
+}
+
+int Properties::getInt(std::string_view key, int fallback) const
+{
+    if (auto value = get(key)) return static_cast<int>(parseInteger(*value).value_or(fallback));
+    return fallback;
+}
+
+bool Properties::getBool(std::string_view key, bool fallback) const
+{
+    if (auto value = get(key)) return parseBool(*value).value_or(fallback);
+    return fallback;
+}
+
+std::vector<std::string> Properties::getList(std::string_view key) const
+{
+    if (auto value = get(key)) return splitList(*value, ';');
+    return {};
+}
+
+std::optional<Properties> Properties::load(const fs::path& file, std::string& error)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        error = "cannot read " + file.string();
+        return std::nullopt;
+    }
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    const std::string text = buffer.str();
+    Properties properties;
+    const std::string extension = file.extension().string();
+    if (extension == ".toml") {
+        try {
+            const toml::table table = toml::parse(text);
+            for (const auto& [key, value] : table) {
+                if (const auto* s = value.as_string()) {
+                    properties.set(std::string(key), s->get());
+                } else if (const auto* i = value.as_integer()) {
+                    properties.set(std::string(key), std::to_string(i->get()));
+                } else if (const auto* b = value.as_boolean()) {
+                    properties.set(std::string(key), b->get() ? "true" : "false");
+                } else if (const auto* a = value.as_array()) {
+                    std::string joined;
+                    for (const auto& item : *a) {
+                        if (const auto* element = item.as_string()) {
+                            if (!joined.empty()) joined += ';';
+                            joined += element->get();
+                        }
+                    }
+                    properties.set(std::string(key), joined);
+                }
+            }
+        } catch (const toml::parse_error& e) {
+            error = std::string(file.string()) + ": " + std::string(e.description());
+            return std::nullopt;
+        }
+        return properties;
+    }
+    // java.util.Properties: "key=value" or "key : value", '#'/'!' comments,
+    // a trailing backslash continues the line
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string_view view = line;
+        if (view.empty() || view.front() == '#' || view.front() == '!') continue;
+        while (!view.empty() && view.back() == '\\') {
+            view.remove_suffix(1);
+            std::string next;
+            if (!std::getline(lines, next)) break;
+            if (!next.empty() && next.back() == '\r') next.pop_back();
+            view = std::string(view) + next;
+            line = std::string(view);
+        }
+        view = trim(line);
+        std::size_t split = view.find_first_of("=:");
+        if (split == std::string_view::npos) continue;
+        const std::string key(trim(view.substr(0, split)));
+        std::string value(trim(view.substr(split + 1)));
+        // unicode escapes \uXXXX
+        std::string decoded;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            if (value[i] == '\\' && i + 1 < value.size() && value[i + 1] == 'u' && i + 5 < value.size()) {
+                if (auto code = parseInteger("0x" + value.substr(i + 2, 4))) {
+                    const auto cp = static_cast<std::uint32_t>(*code);
+                    if (cp < 0x80) {
+                        decoded += static_cast<char>(cp);
+                    } else if (cp < 0x800) {
+                        decoded += static_cast<char>(0xC0 | (cp >> 6));
+                        decoded += static_cast<char>(0x80 | (cp & 0x3F));
+                    } else {
+                        decoded += static_cast<char>(0xE0 | (cp >> 12));
+                        decoded += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                        decoded += static_cast<char>(0x80 | (cp & 0x3F));
+                    }
+                    i += 5;
+                    continue;
+                }
+            }
+            decoded += value[i];
+        }
+        properties.set(std::string(key), decoded);
+    }
+    return properties;
+}
+
+// --- helpers ------------------------------------------------------------------------
+
 std::string_view toString(TransportProtocol p)
 {
-    return p == TransportProtocol::Tcp ? "tcp" : "udp";
+    return p == TransportProtocol::Udp ? "udp" : "tcp";
 }
 
 std::optional<TransportProtocol> parseProtocol(std::string_view text)
 {
+    if (iequals(trim(text), "udp") || iequals(trim(text), "datagram")) return TransportProtocol::Udp;
     if (iequals(trim(text), "tcp")) return TransportProtocol::Tcp;
-    if (iequals(trim(text), "udp")) return TransportProtocol::Udp;
     return std::nullopt;
 }
-
-LayerPlacement placementFor(const ServerConfig& cfg, LayerId layer, ContextId context)
-{
-    for (const auto& p : cfg.layers) {
-        if (p.id == layer && p.context == context) {
-            return p;
-        }
-    }
-    // default: the layer fills the display
-    LayerPlacement p;
-    p.id = layer;
-    p.context = context;
-    p.width = cfg.displayWidth;
-    p.height = cfg.displayHeight;
-    p.frame = false;
-    return p;
-}
-
-namespace config {
 
 namespace {
 
-namespace tl = toml;
-
-std::filesystem::path resolve(const std::filesystem::path& base, std::string_view rel)
+fs::path resolve(const fs::path& dir, const std::string& value)
 {
-    std::filesystem::path p{std::string(rel)};
-    if (p.is_absolute() || base.empty()) {
-        return p;
-    }
-    return (base / p).lexically_normal();
+    if (value.empty()) return {};
+    const fs::path path(value);
+    return path.is_absolute() ? path : dir / path;
 }
 
-template <typename T>
-T get(const tl::node& node, std::string_view key, T fallback, ConfigResult& result, std::string_view where)
+std::vector<LayerId> parseLayerList(const std::string& text)
 {
-    const tl::node* n = node.as_table()->get(key);
-    if (n == nullptr || !n->is_value()) {
-        return fallback;
+    std::vector<LayerId> out;
+    for (const auto& item : splitList(text, ' ')) {
+        if (auto id = parseInteger(item)) out.push_back(static_cast<LayerId>(*id));
     }
-    if (auto v = n->value<T>(); v.has_value()) {
-        return *v;
-    }
-    result.warning(std::string(where) + ": '" + std::string(key) + "' has an unexpected type; using "
-                   + std::to_string(fallback));
-    return fallback;
-}
-
-std::string getString(const tl::node& node, std::string_view key, std::string fallback, ConfigResult& result,
-                      std::string_view where)
-{
-    const tl::table* t = node.as_table();
-    if (t == nullptr) return fallback;
-    const tl::node* n = t->get(key);
-    if (n == nullptr) return fallback;
-    if (n->is_string()) return n->as_string()->get();
-    result.warning(std::string(where) + ": '" + std::string(key) + "' should be a string");
-    return fallback;
-}
-
-NetworkConfig readNetwork(const tl::node& root, ConfigResult& r)
-{
-    NetworkConfig n;
-    const tl::node* net = root.as_table()->get("network");
-    if (net == nullptr || !net->is_table()) {
-        r.warning("no [network] table; using defaults (tcp 127.0.0.1:5555)");
-        return n;
-    }
-    if (auto p = getString(*net, "protocol", "tcp", r, "[network]"); !p.empty()) {
-        if (auto proto = parseProtocol(p)) {
-            n.protocol = *proto;
-        } else {
-            r.error("[network] protocol '" + p + "' is unknown (use \"tcp\" or \"udp\")");
-        }
-    }
-    n.host = getString(*net, "host", n.host, r, "[network]");
-    n.port = static_cast<std::uint16_t>(get<int>(*net, "port", n.port, r, "[network]"));
-    n.outputPort = static_cast<std::uint16_t>(get<int>(*net, "outputPort", n.outputPort, r, "[network]"));
-    n.bigEndian = get<bool>(*net, "bigEndian", n.bigEndian, r, "[network]");
-    if (n.port == 0) {
-        r.error("[network] port must be 1..65535");
-    }
-    return n;
-}
-
-FilesConfig readFiles(const tl::node& root, const std::filesystem::path& base, ConfigResult& r)
-{
-    FilesConfig f;
-    const tl::node* files = root.as_table()->get("files");
-    if (files == nullptr || !files->is_table()) {
-        r.warning("no [files] table: the display will be empty");
-        return f;
-    }
-    if (const tl::array* defs = files->as_table()->get_as<tl::array>("definitions"); defs != nullptr) {
-        for (const auto& e : *defs) {
-            if (e.is_string()) {
-                f.definitions.push_back(resolve(base, e.as_string()->get()));
-            } else if (e.is_table()) {
-                const auto p = getString(e, "path", "", r, "[[files.definitions]]");
-                if (!p.empty()) f.definitions.push_back(resolve(base, p));
-            }
-        }
-    }
-    if (const auto* s = files->as_table()->get_as<std::string>("symbols")) {
-        f.symbols = resolve(base, s->get());
-    }
-    if (const auto* p = files->as_table()->get_as<std::string>("pictures")) {
-        f.pictures = resolve(base, p->get());
-    }
-    if (const auto* d = files->as_table()->get_as<std::string>("picturesDir")) {
-        f.picturesDir = resolve(base, d->get());
-    } else if (f.pictures.has_value()) {
-        f.picturesDir = f.pictures->parent_path();
-    }
-    return f;
-}
-
-std::vector<FontDef> readFonts(const tl::node& root)
-{
-    std::vector<FontDef> fonts;
-    if (const tl::array* arr = root.as_table()->get_as<tl::array>("font"); arr != nullptr) {
-        for (const auto& e : *arr) {
-            if (!e.is_table()) continue;
-            ConfigResult ignore;
-            FontDef f;
-            f.index = get<int>(e, "index", 0, ignore, "font");
-            f.family = getString(e, "family", "", ignore, "font");
-            f.size = get<int>(e, "size", 0, ignore, "font");
-            f.bold = get<bool>(e, "bold", false, ignore, "font");
-            f.italic = get<bool>(e, "italic", false, ignore, "font");
-            fonts.push_back(std::move(f));
-        }
-    }
-    return fonts;
-}
-
-std::vector<Color> readPalette(const tl::node& root, ConfigResult& r)
-{
-    std::vector<Color> palette;
-    const tl::array* arr = root.as_table()->get_as<tl::array>("palette");
-    if (arr == nullptr) return palette;
-    for (const auto& e : *arr) {
-        if (!e.is_string()) continue;
-        if (auto c = Color::parse(e.as_string()->get())) {
-            palette.push_back(*c);
-        } else {
-            r.warning("palette: '" + e.as_string()->get() + "' is not a colour");
-        }
-    }
-    return palette;
-}
-
-std::optional<tl::table> parse(const std::filesystem::path& file, ConfigResult& r)
-{
-    try {
-        tl::table root = tl::parse_file(file.string());
-        return root;
-    } catch (const tl::parse_error& e) {
-        r.error("cannot read " + file.string() + ": " + std::string(e.description()));
-    } catch (const std::exception& e) {
-        r.error("cannot read " + file.string() + ": " + e.what());
-    }
-    return std::nullopt;
+    return out;
 }
 
 } // namespace
 
+namespace config {
+
+CommonConfig loadCommon(const Properties& properties, const fs::path& dir, ConfigResult& result)
+{
+    CommonConfig common;
+    common.configFile = dir / "config";
+    common.supplement = properties.getInt("supplement", 6);
+    common.graphics = resolve(dir, properties.get("graphics", ""));
+    common.pictures = resolve(dir, properties.get("pictures", ""));
+    common.symbols = resolve(dir, properties.get("symbols", ""));
+    common.ui = resolve(dir, properties.get("ui", ""));
+    common.warnForUndefAttrs = properties.getBool("warnForUndefAttrs", false);
+    common.lookAndFeel = properties.get("lf", "DEFAULT");
+    if (!common.ui.empty() && fs::exists(common.ui)) loadUiNames(common.ui, common.uiNames);
+    if (!common.graphics.empty() && !fs::exists(common.graphics)) {
+        result.warning("graphics configuration not found: " + common.graphics.string());
+    }
+    return common;
+}
+
+NetworkConfig loadNetwork(const Properties& properties, const fs::path& dir, ConfigResult& result)
+{
+    NetworkConfig network;
+    const std::string networkFile = properties.get("network", "");
+    if (!networkFile.empty()) {
+        std::vector<NetworkConfig> channels;
+        if (loadNetworkFile(resolve(dir, networkFile), network, channels, result)) {
+            if (channels.size() > 1) {
+                result.warning("several network channels: only the first one (" + network.name + ") is used");
+            }
+            const std::string endianness = properties.get("endianness", "");
+            if (!endianness.empty()) network.bigEndian = !iequals(endianness, "LittleEndian");
+            return network;
+        }
+    }
+    network.name = "channel";
+    network.protocol = parseProtocol(properties.get("protocol", "udp")).value_or(TransportProtocol::Udp);
+    network.inputPort = static_cast<std::uint16_t>(properties.getInt("serverInputPort", 8080));
+    network.outputPort = static_cast<std::uint16_t>(properties.getInt("serverOutputPort", 8081));
+    network.inputSize = properties.getInt("serverInputSize", 50000);
+    network.outputSize = properties.getInt("serverOutputSize", network.protocol == TransportProtocol::Udp ? 500 : 20000);
+    network.host = properties.get("protocol.serverHost", properties.get("protocol.clientHost", "127.0.0.1"));
+    const std::string endianness = properties.get("endianness", "BigEndian");
+    network.bigEndian = !iequals(endianness, "LittleEndian") && !iequals(endianness, "little");
+    return network;
+}
+
+bool loadNetworkFile(const fs::path& file, NetworkConfig& network, std::vector<NetworkConfig>& allChannels,
+                     ConfigResult& result)
+{
+    pugi::xml_document doc;
+    if (!doc.load_file(file.string().c_str())) {
+        result.error("cannot read network configuration " + file.string());
+        return false;
+    }
+    const pugi::xml_node root = doc.document_element();
+    for (const pugi::xml_node channelNode : root.children("channel")) {
+        NetworkConfig channel;
+        channel.name = channelNode.attribute("name").as_string("channel");
+        for (const pugi::xml_node direction : channelNode.children("direction")) {
+            const std::string type = direction.attribute("type").as_string();
+            if (type == "serverInput") {
+                channel.inputPort = static_cast<std::uint16_t>(direction.attribute("port").as_uint(8080));
+                channel.inputSize = direction.attribute("size").as_int(channel.inputSize);
+            } else if (type == "serverOutput") {
+                channel.outputPort = static_cast<std::uint16_t>(direction.attribute("port").as_uint(8081));
+                channel.outputSize = direction.attribute("size").as_int(channel.outputSize);
+            } else if (type == "clientInput") {
+                channel.outputPort = static_cast<std::uint16_t>(direction.attribute("port").as_uint(8081));
+                channel.outputSize = direction.attribute("size").as_int(channel.outputSize);
+            } else if (type == "clientOutput") {
+                channel.inputPort = static_cast<std::uint16_t>(direction.attribute("port").as_uint(8080));
+                channel.inputSize = direction.attribute("size").as_int(channel.inputSize);
+            } else if (type == "both") {
+                channel.inputPort = channel.outputPort = static_cast<std::uint16_t>(direction.attribute("port").as_uint(8080));
+                channel.inputSize = channel.outputSize = direction.attribute("size").as_int(channel.inputSize);
+            }
+        }
+        if (pugi::xml_node layerSet = channelNode.child("layerSet")) {
+            channel.layers = parseLayerList(layerSet.attribute("layers").as_string());
+        }
+        for (const pugi::xml_node property : channelNode.children("property")) {
+            const std::string key = property.attribute("key").as_string();
+            const std::string value = property.attribute("value").as_string();
+            if (key == "protocol") channel.protocol = parseProtocol(value).value_or(TransportProtocol::Udp);
+            else if (key == "host") channel.host = value;
+            else if (key == "endianness" || key == "bigEndian") channel.bigEndian = parseBool(value).value_or(true);
+        }
+        allChannels.push_back(channel);
+    }
+    if (allChannels.empty()) {
+        result.error("no channel in " + file.string());
+        return false;
+    }
+    network = allChannels.front();
+    return true;
+}
+
+bool loadLayerSet(const fs::path& file, std::vector<LayerId>& layers, std::vector<fs::path>& files, ConfigResult& result)
+{
+    pugi::xml_document doc;
+    if (!doc.load_file(file.string().c_str())) {
+        result.error("cannot read layer set " + file.string());
+        return false;
+    }
+    for (const pugi::xml_node layer : doc.document_element().children("layer")) {
+        if (auto id = parseInteger(layer.attribute("layerID").as_string())) layers.push_back(static_cast<LayerId>(*id));
+    }
+    for (const pugi::xml_node df : doc.document_element().children("df")) {
+        files.push_back(file.parent_path() / df.attribute("path").as_string());
+    }
+    return true;
+}
+
+void loadDefinition(const CommonConfig& common, const std::vector<fs::path>& definitions, CdsDefinition& def,
+                    ConfigResult& result)
+{
+    const WidgetCatalog& catalog = WidgetCatalog::forSupplement(common.supplement);
+    def.catalog = &catalog;
+    def.supplement = common.supplement;
+    DefinitionLoader loader(catalog);
+    if (!common.graphics.empty() && fs::exists(common.graphics)) {
+        LoadResult graphics = loader.loadGraphics(common.graphics, def);
+        for (const auto& e : graphics.errors) result.error(e);
+        for (const auto& w : graphics.warnings) result.warning(w);
+    }
+    def.graphics.applyDefaults();
+    if (!common.pictures.empty() && fs::exists(common.pictures)) {
+        LoadResult pictures = loader.loadPictures(common.pictures, def);
+        for (const auto& e : pictures.errors) result.error(e);
+    }
+    if (!common.symbols.empty() && fs::exists(common.symbols)) {
+        LoadResult symbols = loader.loadSymbols(common.symbols, def);
+        for (const auto& e : symbols.errors) result.error(e);
+    }
+    for (const auto& file : definitions) {
+        if (!fs::exists(file)) {
+            result.error("Definition File not found: " + file.string());
+            continue;
+        }
+        LoadResult loaded = loader.loadDefinitionFile(file, def, false);
+        for (const auto& e : loaded.errors) result.error(e);
+        for (const auto& w : loaded.warnings) {
+            if (common.warnForUndefAttrs) result.warning(w);
+            else log::get("j661.core")->debug("{}", w);
+        }
+    }
+    def.fixParents();
+}
+
+void loadUiNames(const fs::path& file, std::vector<std::string>& names)
+{
+    pugi::xml_document doc;
+    if (!doc.load_file(file.string().c_str())) return;
+    for (const pugi::xml_node ui : doc.document_element().children("ui")) {
+        const std::string name = ui.attribute("name").as_string();
+        if (!name.empty()) names.push_back(name);
+    }
+}
+
+std::optional<Color> parseBackground(const std::string& text)
+{
+    return Color::parse(text);
+}
+
+std::optional<ServerConfig> loadServer(const fs::path& file, ConfigResult& result)
+{
+    std::string error;
+    const auto properties = Properties::load(file, error);
+    if (!properties) {
+        result.error(error);
+        return std::nullopt;
+    }
+    result.directory = file.parent_path();
+    ServerConfig cfg;
+    cfg.common = loadCommon(*properties, result.directory, result);
+    cfg.network = loadNetwork(*properties, result.directory, result);
+    cfg.windowManager = properties->get("windowManager", "windows");
+    cfg.windowsFile = resolve(result.directory, properties->get("server.windows", ""));
+    cfg.background = parseBackground(properties->get("server.background", "0,0,0")).value_or(Color::black);
+    cfg.zoomFactor = properties->getInt("server.zoomfactor", 1);
+    if (cfg.zoomFactor < 1) cfg.zoomFactor = 1;
+    cfg.computeLayerSize = properties->getBool("server.computeLayerSize", false);
+    cfg.menus = properties->getBool("server.menus", true);
+    cfg.autoVisible = properties->getBool("server.autoVisible", true);
+    cfg.logServerArea = properties->getBool("logServerArea", true);
+    cfg.superLayer = properties->getBool("server.superLayer", false);
+    cfg.uiCombo = properties->getBool("server.uiCombo", true);
+    cfg.logMaximumLines = properties->getInt("logMaximumLines", -1);
+    for (const auto& df : properties->getList("dfs")) cfg.definitionFiles.push_back(resolve(result.directory, df));
+    if (!cfg.windowsFile.empty() && fs::exists(cfg.windowsFile)) {
+        const WidgetCatalog& catalog = WidgetCatalog::forSupplement(cfg.common.supplement);
+        DefinitionLoader loader(catalog);
+        LoadResult cockpit = loader.loadCockpit(cfg.windowsFile, cfg.cockpit);
+        for (const auto& e : cockpit.errors) result.error(e);
+        for (const auto& df : cfg.cockpit.definitionFiles) {
+            cfg.definitionFiles.push_back(cfg.windowsFile.parent_path() / df);
+        }
+    } else if (!cfg.windowsFile.empty()) {
+        result.warning("window configuration not found: " + cfg.windowsFile.string());
+    }
+    if (cfg.definitionFiles.empty()) {
+        result.warning("no Definition File configured (dfs=... or server.windows=...)");
+    }
+    return cfg;
+}
+
+std::optional<ClientConfig> loadClient(const fs::path& file, ConfigResult& result)
+{
+    std::string error;
+    const auto properties = Properties::load(file, error);
+    if (!properties) {
+        result.error(error);
+        return std::nullopt;
+    }
+    result.directory = file.parent_path();
+    ClientConfig cfg;
+    cfg.common = loadCommon(*properties, result.directory, result);
+    cfg.network = loadNetwork(*properties, result.directory, result);
+    cfg.logMaximumLines = properties->getInt("logMaximumLines", -1);
+    for (const auto& df : properties->getList("dfs")) cfg.definitionFiles.push_back(resolve(result.directory, df));
+    cfg.windowLayerSet = resolve(result.directory, properties->get("client.windowLayerSet", ""));
+    if (!cfg.windowLayerSet.empty() && fs::exists(cfg.windowLayerSet)) {
+        static_cast<void>(loadLayerSet(cfg.windowLayerSet, cfg.layerSet, cfg.definitionFiles, result));
+    }
+    // without dfs, the Definition Files of the window configuration are the ones to send to
+    const fs::path windowsFile = resolve(result.directory, properties->get("server.windows", ""));
+    if (cfg.definitionFiles.empty() && !windowsFile.empty() && fs::exists(windowsFile)) {
+        DefinitionLoader loader(WidgetCatalog::forSupplement(cfg.common.supplement));
+        CockpitConfig cockpit;
+        static_cast<void>(loader.loadCockpit(windowsFile, cockpit));
+        for (const auto& df : cockpit.definitionFiles) cfg.definitionFiles.push_back(windowsFile.parent_path() / df);
+    }
+    return cfg;
+}
+
+std::optional<EditorConfig> loadEditor(const fs::path& file, ConfigResult& result)
+{
+    std::string error;
+    const auto properties = Properties::load(file, error);
+    if (!properties) {
+        result.error(error);
+        return std::nullopt;
+    }
+    result.directory = file.parent_path();
+    EditorConfig cfg;
+    cfg.common = loadCommon(*properties, result.directory, result);
+    cfg.gridCoarse = properties->getInt("editor.gridCoarse", 1000);
+    return cfg;
+}
+
 ServerConfig defaultServer()
 {
-    ServerConfig c;
-    return c;
+    ServerConfig cfg;
+    cfg.common.supplement = 6;
+    cfg.common.graphics = "config/DefGraphics.xml";
+    cfg.common.pictures = "config/DefPictures.xml";
+    cfg.definitionFiles = {"sampleFiles/ARINC_WidgetSet1.xml"};
+    return cfg;
 }
 
 ClientConfig defaultClient()
 {
-    ClientConfig c;
-    return c;
+    ClientConfig cfg;
+    cfg.common.supplement = 6;
+    cfg.common.graphics = "config/DefGraphics.xml";
+    cfg.common.pictures = "config/DefPictures.xml";
+    cfg.definitionFiles = {"sampleFiles/ARINC_WidgetSet1.xml"};
+    return cfg;
 }
 
-std::optional<ServerConfig> loadServer(const std::filesystem::path& file, ConfigResult& r)
+EditorConfig defaultEditor()
 {
-    r.directory = file.parent_path();
-    auto parsed = parse(file, r);
-    if (!parsed) return std::nullopt;
-    const tl::table& root = *parsed;
-    ServerConfig c;
-    c.title = getString(root, "title", c.title, r, "server");
-    c.network = readNetwork(root, r);
-    c.files = readFiles(root, r.directory, r);
-    c.fonts = readFonts(root);
-    c.palette = readPalette(root, r);
-    ConfigResult ignore;
-    if (const tl::table* display = root.get_as<tl::table>("display"); display != nullptr) {
-        c.displayWidth = get<int>(*display, "width", c.displayWidth, r, "[display]");
-        c.displayHeight = get<int>(*display, "height", c.displayHeight, r, "[display]");
-        c.background = Color::parse(getString(*display, "background", "#000000", r, "[display]")).value_or(Color::black);
-        c.refreshRate = get<int>(*display, "refreshRate", c.refreshRate, r, "[display]");
-        c.layersStartVisible = get<bool>(*display, "layersStartVisible", c.layersStartVisible, r, "[display]");
-        c.layersStartActive = get<bool>(*display, "layersStartActive", c.layersStartActive, r, "[display]");
-    }
-    if (const tl::array* arr = root.get_as<tl::array>("layer"); arr != nullptr) {
-        for (const auto& e : *arr) {
-            if (!e.is_table()) continue;
-            LayerPlacement p;
-            p.id = static_cast<LayerId>(get<int>(e, "id", 0, r, "[[layer]]"));
-            p.context = static_cast<ContextId>(get<int>(e, "context", 1, r, "[[layer]]"));
-            p.x = get<int>(e, "x", p.x, r, "[[layer]]");
-            p.y = get<int>(e, "y", p.y, r, "[[layer]]");
-            p.width = get<int>(e, "width", p.width, r, "[[layer]]");
-            p.height = get<int>(e, "height", p.height, r, "[[layer]]");
-            p.frame = get<bool>(e, "frame", p.frame, r, "[[layer]]");
-            c.layers.push_back(p);
-        }
-    }
-    if (c.displayWidth <= 0 || c.displayHeight <= 0) {
-        r.error("[display] width/height must be positive");
-    }
-    return c;
-}
-
-std::optional<ClientConfig> loadClient(const std::filesystem::path& file, ConfigResult& r)
-{
-    r.directory = file.parent_path();
-    auto parsed = parse(file, r);
-    if (!parsed) return std::nullopt;
-    const tl::table& root = *parsed;
-    ClientConfig c;
-    c.title = getString(root, "title", c.title, r, "client");
-    c.network = readNetwork(root, r);
-    c.files = readFiles(root, r.directory, r);
-    c.fonts = readFonts(root);
-    c.palette = readPalette(root, r);
-    return c;
-}
-
-std::optional<EditorConfig> loadEditor(const std::filesystem::path& file, ConfigResult& r)
-{
-    r.directory = file.parent_path();
-    auto parsed = parse(file, r);
-    if (!parsed) return std::nullopt;
-    const tl::table& root = *parsed;
-    EditorConfig c;
-    c.title = getString(root, "title", c.title, r, "editor");
-    if (const tl::array* arr = root.get_as<tl::array>("recentFiles"); arr != nullptr) {
-        for (const auto& e : *arr) {
-            if (e.is_string()) c.recentFiles.push_back(resolve(r.directory, e.as_string()->get()));
-        }
-    }
-    return c;
-}
-
-bool loadFiles(const FilesConfig& files, CdsDefinition& def, ConfigResult& r)
-{
-    DefinitionLoader loader;
-    bool ok = true;
-    for (const auto& df : files.definitions) {
-        if (!std::filesystem::exists(df)) {
-            r.error("definition file not found: " + df.string());
-            ok = false;
-            continue;
-        }
-        LoadResult res = loader.loadDefinitionFile(df, def);
-        for (auto& e : res.errors) r.error(std::move(e));
-        for (auto& w : res.warnings) r.warning(std::move(w));
-        ok = ok && res.ok;
-    }
-    if (files.symbols.has_value()) {
-        if (!std::filesystem::exists(*files.symbols)) {
-            r.warning("symbol file not found: " + files.symbols->string());
-        } else {
-            LoadResult res = loader.loadSymbols(*files.symbols, def);
-            for (auto& e : res.errors) r.error(std::move(e));
-            for (auto& w : res.warnings) r.warning(std::move(w));
-        }
-    }
-    if (files.pictures.has_value()) {
-        if (!std::filesystem::exists(*files.pictures)) {
-            r.warning("picture file not found: " + files.pictures->string());
-        } else {
-            const std::filesystem::path dir = files.picturesDir.empty() ? files.pictures->parent_path() : files.picturesDir;
-            LoadResult res = loader.loadPictures(*files.pictures, def, dir);
-            for (auto& e : res.errors) r.error(std::move(e));
-            for (auto& w : res.warnings) r.warning(std::move(w));
-        }
-    }
-    return ok;
-}
-
-void applyTables(const std::vector<FontDef>& fonts, const std::vector<Color>& palette, CdsDefinition& def)
-{
-    def.fonts = fonts;
-    if (!palette.empty()) {
-        def.palette = palette;
-    } else {
-        def.palette = CdsDefinition::defaultPalette();
-    }
-    def.reparseAll();
+    EditorConfig cfg;
+    cfg.common.supplement = 6;
+    cfg.common.graphics = "config/DefGraphics.xml";
+    cfg.common.pictures = "config/DefPictures.xml";
+    return cfg;
 }
 
 } // namespace config

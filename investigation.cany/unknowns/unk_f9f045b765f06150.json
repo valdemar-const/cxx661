@@ -1,6 +1,6 @@
 {
   "id": "unk_f9f045b765f06150",
-  "revision": 2,
+  "revision": 3,
   "question": "Which keys does the original .properties configuration contain (ports, DF list, window sizes)?",
   "severity": "medium",
   "domain": "config",
@@ -11,5 +11,5 @@
   ],
   "evidence_for": [],
   "evidence_against": [],
-  "resolution": "Not looked at (clean room). Instead a TOML schema was designed and documented: [network] protocol/host/port/outputPort/bigEndian, [files] definitions/symbols/pictures/picturesDir, [display] width/height/background/refreshRate, [[layer]] placements, [[font]] and palette. Sample files ship in app/config. The exact keys of the original .properties files remain unknown to this build and are not read."
+  "resolution": "Resolved by reading the reference config/arincWindowClient1.properties and ConfigProperties.java: graphics, pictures, symbols, ui, lf, supplement, protocol, serverInputPort, serverOutputPort, serverInputSize, serverOutputSize, network, endianness, server.windows, windowManager, server.background, server.zoomfactor, server.autoVisible, server.menus, server.uiCombo, logServerArea, logMaximumLines (-1), dfs, client.windowLayerSet. config.cpp reads these keys from .properties (TOML with the same keys still accepted); the reference sample files are shipped in app/config and app/sampleFiles."
 }

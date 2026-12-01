@@ -1,0 +1,17 @@
+<cockpit appliID="1" layerID="1">
+   <DFFiles>
+      <df path="ARINC_WidgetSet1.xml" />
+   </DFFiles>
+   <windows>
+      <windowDef name="Window" width="10000" height="10000" x="0" y="0" />
+   </windows>
+   <configs border="255,255,255" borderWidth="3">
+      <display id="1" name="simple" width="10000" height="10000" defaultLayout="1">
+         <layout name="layout" id="1">
+            <window name="Window">
+               <layer layerID="56" />
+            </window>
+         </layout>
+      </display>
+   </configs>
+</cockpit>

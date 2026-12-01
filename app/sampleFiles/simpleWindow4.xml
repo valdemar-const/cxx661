@@ -1,0 +1,20 @@
+<cockpit appliID="1" layerID="1">
+   <DFFiles>
+     <df path="falcon_a661_aircraft_status_third_layer.xml" />
+	  <df path="falcon_a661_communicate_third_layer.xml" />
+	  <df path="falcon_a661_fuel_synoptic_third_layer.xml" />
+	  <df path="falcon_a661_synoptic_connect_third_layer.xml" />
+   </DFFiles>
+   <windows>
+      <windowDef name="Window" width="10000" height="10000" x="0" y="0" />
+   </windows>
+   <configs border="255,255,255" borderWidth="3">
+      <display id="1" name="simple" width="18071" height="12335" defaultLayout="1">
+         <layout name="layout" id="1">
+            <window name="Window">
+               <layer layerID="18" />
+            </window>
+         </layout>
+      </display>
+   </configs>
+</cockpit>

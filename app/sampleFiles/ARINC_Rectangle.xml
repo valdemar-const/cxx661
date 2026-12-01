@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="Default" library_version="0" supp_version="5">
+   <model>
+      <prop name="ApplicationId" value="1" />
+   </model>
+   <a661_layer name="Default" >
+      <model>
+         <prop name="LayerId" value="10" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="gpRectangle" type="A661_GP_RECTANGLE">
+         <model>
+            <prop name="WidgetIdent" value="1" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="1000" />
+            <prop name="PosY" value="1000" />
+            <prop name="SizeX" value="2000" />
+            <prop name="SizeY" value="2000" />
+            <prop name="StyleSet" value="80" />
+            <prop name="ColorIndex" value="lightGray" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="FillIndex" value="blue" />
+            <prop name="Halo" value="A661_FALSE" />
+         </model>
+      </a661_widget>
+      <a661_widget name="gpRectangle_1" type="A661_GP_RECTANGLE">
+         <model>
+            <prop name="WidgetIdent" value="2" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="5000" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="2000" />
+            <prop name="SizeY" value="2000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="lightGray" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="FillIndex" value="lightGray" />
+            <prop name="Halo" value="A661_FALSE" />
+         </model>
+      </a661_widget>
+   </a661_layer>
+</a661_df>

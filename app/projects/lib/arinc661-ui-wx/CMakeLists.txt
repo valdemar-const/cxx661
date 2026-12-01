@@ -9,11 +9,19 @@ endif()
 
 find_package(spdlog         REQUIRED)
 find_package(wxWidgets      REQUIRED)     # cpm: wxWidgets 3.3.4 -> wx::core wx::base wx::gl wx::propgrid
+if(UNIX AND NOT APPLE)
+    # off-screen pictures of the windows (screenshot option): GTK 3 / cairo
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+endif()
 find_package(arinc661-core  REQUIRED)
 find_package(arinc661-net   REQUIRED)
 find_package(arinc661-render REQUIRED)
 
 j661_system_headers(spdlog wxcore wxbase wxgl wxpropgrid)
+if(TARGET PkgConfig::GTK3)
+    j661_system_headers(PkgConfig::GTK3)
+endif()
 
 j661_add_library(arinc661_ui_wx ARINC661_UI_WX
     ALIAS arinc661::ui-wx
@@ -26,8 +34,8 @@ j661_add_library(arinc661_ui_wx ARINC661_UI_WX
     src/app_support.cpp
     src/client_frame.cpp
     src/editor_frame.cpp
-    src/frame_base.cpp
     src/gl_canvas.cpp
+    src/offscreen_capture.cpp
     src/panels.cpp
     src/rasterizer.cpp
     src/server_frame.cpp)
@@ -39,3 +47,6 @@ target_link_libraries(arinc661_ui_wx PUBLIC
     arinc661::render
     spdlog::spdlog
     wx::core wx::base wx::gl wx::propgrid)
+if(TARGET PkgConfig::GTK3)
+    target_link_libraries(arinc661_ui_wx PRIVATE PkgConfig::GTK3)
+endif()

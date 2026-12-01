@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="2">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default" >
+    <model>
+      <prop name="MinWidgetIdent" value="1" />
+      <prop name="MaxWidgetIdent" value="65535" />
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="ButtonWithExtension" type="A661_PUSH_BUTTON">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="3016" />
+        <prop name="PosY" value="6614" />
+        <prop name="SizeX" value="2500" />
+        <prop name="SizeY" value="1000" />
+        <prop name="StyleSet" value="0" />
+        <prop name="NextFocusedWidget" value="0" />
+        <prop name="MaxStringLength" value="20" />
+        <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+        <prop name="Alignment" value="A661_CENTER" />
+        <prop name="LabelString" value="EXTENDED" />
+      </model>
+      <extensions>
+        <a661_extension type="A661_CURSOR_EVENTS_EXTENSION">
+          <model>
+            <prop name="NumEvents" value="2" />
+            <arrayprop name="EventIdArray">
+              <entry value="A661_EVT_PRESSED" />
+              <entry value="A661_EVT_RELEASED" />
+            </arrayprop>        
+          </model>
+        </a661_extension>  
+      </extensions>
+    </a661_widget>  
+    <a661_widget name="RegularButton" type="A661_PUSH_BUTTON">
+      <model>
+        <prop name="WidgetIdent" value="2" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="3026" />
+        <prop name="PosY" value="4648" />
+        <prop name="SizeX" value="2500" />
+        <prop name="SizeY" value="1000" />
+        <prop name="StyleSet" value="0" />
+        <prop name="NextFocusedWidget" value="0" />
+        <prop name="MaxStringLength" value="20" />
+        <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+        <prop name="Alignment" value="A661_CENTER" />
+        <prop name="LabelString" value="DEFAULT" />
+      </model>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

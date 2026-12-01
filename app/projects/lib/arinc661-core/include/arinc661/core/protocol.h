@@ -1,11 +1,18 @@
-// The binary UA <-> CDS protocol: message framing, command blocks and the
-// encoding of parameter values. Little- and big-endian messages are accepted;
-// replies use the endianness of the request.
+// The binary UA <-> CDS run-time protocol (ARINC 661 Part 1, 4.5.4):
+// block framing, the run-time commands and the parameter structures.
 //
-// Message layout (ARINC 661 Supplement 5 style):
-//   "A661" | length (uint32) | version (uint8) | endianness ('L' or 'B')
-//   followed by command blocks: commandId (uint32) | blockLength (uint32) | data
-// The 10-byte header is always big-endian; blocks use the message endianness.
+// A message is a sequence of layer blocks:
+//   A661_BEGIN_BLOCK (0xB0) | LayerIdent (uchar) | ContextNumber (ushort)
+//   | BlockSize (ulong) | {Command}+ | A661_END_BLOCK (0xD0) | UnusedPad (24)
+// BlockSize counts the size field, the commands and the end marker with its
+// pad. A command is:
+//   CommandId (ushort) | CommandSize (ushort) | content
+// with CommandSize counting from the command identifier. Every datum sits in
+// a 32-bit word; structures carry their own padding.
+//
+// The byte order is not part of the message: the CDS and the UA agree on it
+// (big-endian by default, as in the reference toolkit), so every reader and
+// writer takes it explicitly.
 #pragma once
 
 #include <cstddef>
@@ -16,174 +23,194 @@
 #include <string_view>
 #include <vector>
 
+#include "arinc661/core/catalog_data.h"
 #include "arinc661/core/export.h"
 #include "arinc661/core/types.h"
-#include "arinc661/core/widget_library.h"
 
 namespace arinc661::proto {
 
-inline constexpr std::string_view tag = "A661";
-inline constexpr std::size_t headerSize = 10;
-inline constexpr std::uint8_t version = 5;
+enum class Endian : std::uint8_t { Big, Little };
 
-enum class Endian : std::uint8_t { Little = 'L', Big = 'B' };
+[[nodiscard]] ARINC661_CORE_API std::string_view toString(Endian endian);
 
-/// Command identifiers. The numbering follows the ARINC 661 command set
-/// (layer commands 0x0001xxxx, widget commands 0x0002xxxx, error reports
-/// 0x0003xxxx, event notifications 0x0004xxxx).
-enum class Command : std::uint32_t {
-    LayerVisible = 0x00010001,
-    LayerHide = 0x00010002,
-    LayerActive = 0x00010003,
-    LayerInactive = 0x00010004,
-    LayerAllVisible = 0x0001000A,
-    LayerAllHide = 0x0001000B,
+// --- keywords (ARINC 661 Part 1, 4.6) --------------------------------------
+inline constexpr std::uint8_t beginBlock = 0xB0;
+inline constexpr std::uint8_t endBlock = 0xD0;
 
-    WidgetParameter = 0x00020001,
-
-    ErrLayerUnknown = 0x00030001,
-    ErrWidgetUnknown = 0x00030002,
-    ErrParameterUnknown = 0x00030003,
-    ErrParameterTypeMismatch = 0x00030004,
-    ErrUnusedCommand = 0x00030005,
-    ErrInvalidCommandStructure = 0x00030006,
-    ErrLayerNotActive = 0x00030007,
-    ErrWrongArincId = 0x00030008,
-
-    NotifyLayerEvent = 0x00040001,
-    NotifyWidgetEvent = 0x00040002,
+enum Command : std::uint16_t {
+    CmdSetParameter = 0xCA02,
+    CmdUaRequest = 0xCA03,
+    NotifyWidgetEvent = 0xCC01,
+    NotifyLayerEvent = 0xCC02,
+    NotifyException = 0xCC03,
 };
 
-[[nodiscard]] ARINC661_CORE_API std::string_view commandName(std::uint32_t command);
-
-/// A block of a received message: identifier and the payload after the block header.
-struct CommandBlock {
-    std::uint32_t id{0};
-    std::span<const std::byte> data;
+enum Request : std::uint16_t {
+    ReqLayerActive = 0xDA01,
+    ReqLayerInactive = 0xDA02,
+    ReqFocusOnWidget = 0xDA03,
+    ReqLayerVisible = 0xDA04,
+    ReqCursorOnWidget = 0xDA05,
 };
 
-/// A request block with its layer coordinates decoded.
-struct LayerAddress {
-    LayerId layer{0};
-    ContextId context{1};
+enum Note : std::uint16_t {
+    NoteReinitLayerData = 0xDC01,
+    NoteLayerIsActive = 0xDC02,
+    NoteLayerIsInactive = 0xDC03,
+    NoteCyclicActivation = 0xDC82,
+    NoteConnectorData = 0xDC86,
 };
 
-/// Iterates the blocks of one message.
-class ARINC661_CORE_API MessageReader {
+enum Error : std::uint16_t {
+    ErrBadCommand = 0xF001,
+    ErrCreateAborted = 0xF002,
+    ErrSetAborted = 0xF003,
+    ErrUaRequestAborted = 0xF004,
+    ErrMemoryOverload = 0xF005,
+    ErrProcessOverload = 0xF006,
+    ErrRenderingOverload = 0xF007,
+    ErrExtendAborted = 0xF008,
+};
+
+[[nodiscard]] ARINC661_CORE_API std::string_view commandName(std::uint16_t id);
+[[nodiscard]] ARINC661_CORE_API std::string_view requestName(std::uint16_t id);
+[[nodiscard]] ARINC661_CORE_API std::string_view noteName(std::uint16_t id);
+[[nodiscard]] ARINC661_CORE_API std::string_view errorName(std::uint16_t id);
+
+// --- cursor ------------------------------------------------------------------
+/// Bounds-checked reader over a byte span.
+class ARINC661_CORE_API Cursor {
 public:
-    /// Parses the header of `message`. `valid()` is false when the tag or the
-    /// version does not match or the buffer is shorter than the declared length.
-    explicit MessageReader(std::span<const std::byte> message);
+    Cursor(std::span<const std::uint8_t> data, Endian endian) : data_(data), endian_(endian) {}
 
-    [[nodiscard]] bool valid() const { return valid_; }
-    [[nodiscard]] Endian endian() const { return endian_; }
-    [[nodiscard]] std::uint32_t length() const { return length_; }
-    [[nodiscard]] std::string error() const { return error_; }
-
-    /// Returns the next block; false when the message is exhausted.
-    bool next(CommandBlock& block);
-
-private:
-    std::span<const std::byte> message_;
-    std::size_t offset_{headerSize};
-    Endian endian_{Endian::Little};
-    std::uint32_t length_{0};
-    bool valid_{false};
-    std::string error_;
-};
-
-/// Streaming message writer.
-class ARINC661_CORE_API MessageWriter {
-public:
-    explicit MessageWriter(Endian endian = Endian::Little);
-
-    /// Starts a block; the block length is patched by endBlock().
-    void beginBlock(std::uint32_t command);
-    void endBlock();
-
-    void u8(std::uint8_t v);
-    void i8(std::int8_t v);
-    void u16(std::uint16_t v);
-    void i16(std::int16_t v);
-    void u32(std::uint32_t v);
-    void i32(std::int32_t v);
-    void f32(float v);
-    /// Bounded string: uint16 length + bytes.
-    void string(std::string_view s);
-    void color(const Color& c) { u32(c.toArgb()); }
-    void bytes(std::span<const std::byte> raw);
-
-    /// Encodes `value` for the parameter type. Returns false when the value
-    /// does not fit the type (nothing is written then).
-    bool value(ParamType type, const PropValue& value);
-    void address(LayerId layer, ContextId context = 1);
-
-    /// Returns true when no block was written.
-    [[nodiscard]] bool empty() const { return buffer_.size() == headerSize; }
-    /// Finalises the header and hands out the message bytes.
-    [[nodiscard]] std::vector<std::byte> finish();
-
-    [[nodiscard]] Endian endian() const { return endian_; }
-
-private:
-    std::vector<std::byte> buffer_;
-    Endian endian_;
-    std::size_t blockStart_{0};
-};
-
-/// A cursor over received bytes with bounds checking.
-class ARINC661_CORE_API ByteCursor {
-public:
-    ByteCursor(std::span<const std::byte> data, Endian endian) : data_(data), endian_(endian) {}
-
-    [[nodiscard]] bool remaining(std::size_t n) const { return pos_ + n <= data_.size(); }
-    [[nodiscard]] std::size_t left() const { return data_.size() - pos_; }
+    [[nodiscard]] bool ok() const { return !failed_; }
     [[nodiscard]] std::size_t position() const { return pos_; }
-    [[nodiscard]] bool failed() const { return failed_; }
-    [[nodiscard]] std::span<const std::byte> rest() const { return data_.subspan(pos_); }
+    [[nodiscard]] std::size_t left() const { return data_.size() - pos_; }
+    [[nodiscard]] bool remaining(std::size_t n) const { return pos_ + n <= data_.size(); }
+    void seek(std::size_t position) { pos_ = position; }
+    void skip(std::size_t n);
+    [[nodiscard]] std::span<const std::uint8_t> rest() const { return data_.subspan(pos_); }
+    [[nodiscard]] Endian endian() const { return endian_; }
 
     std::uint8_t u8();
-    std::int8_t i8();
     std::uint16_t u16();
-    std::int16_t i16();
     std::uint32_t u32();
-    std::int32_t i32();
+    std::uint64_t u64();
     float f32();
-    std::string string();
-    Color color();
-    /// Decodes a value of the parameter type; std::monostate on mismatch.
-    PropValue value(ParamType type);
-    LayerAddress address();
-    void skip(std::size_t n);
+    /// String of `length` bytes (the terminating NUL is dropped).
+    std::string string(std::size_t length);
+    std::span<const std::uint8_t> bytes(std::size_t length);
+    /// Skips bytes up to the next 32-bit boundary of the buffer.
+    void align4();
+
+    /// Reads one scalar of the wire type (no structure padding).
+    PropValue scalar(catalog::WireType type);
+    /// fr(180): 32-bit signed fraction of a half circle -> degrees.
+    static double fr180ToDegrees(std::int32_t raw);
+    static std::int32_t degreesToFr180(double degrees);
 
 private:
-    std::span<const std::byte> data_;
+    std::span<const std::uint8_t> data_;
     Endian endian_;
     std::size_t pos_{0};
     bool failed_{false};
 };
 
-/// Decodes one value of `type` starting at `data[0]`. `consumed` receives the
-/// number of bytes used; std::monostate when the bytes do not form a value.
-[[nodiscard]] ARINC661_CORE_API PropValue decodeValue(std::span<const std::byte> data, Endian endian,
-                                                       ParamType type, std::size_t& consumed);
+// --- reading -----------------------------------------------------------------
+struct ARINC661_CORE_API LayerBlock {
+    std::uint8_t layer{0};
+    std::uint16_t context{0};
+    std::uint32_t blockSize{0};
+    std::span<const std::uint8_t> commands; // the body between the header and END_BLOCK
+};
 
-/// Whether the received value can be stored as `type` (see valueMatches).
-[[nodiscard]] ARINC661_CORE_API bool typeMatches(ParamType type, const PropValue& value);
+struct ARINC661_CORE_API CommandBlock {
+    std::uint16_t id{0};
+    std::uint16_t size{0};
+    std::span<const std::uint8_t> content; // after the command header
+    std::size_t offset{0};                  // position in the message (diagnostics)
+};
 
-/// Framing helper for byte streams: returns the total length of the message at
-/// the start of `buffer` when the header is complete, 0 when more bytes are
-/// needed, and reports malformed input through `malformed`.
-[[nodiscard]] ARINC661_CORE_API std::size_t messageLength(std::span<const std::byte> buffer,
-                                                          bool& malformed);
+/// Iterates the layer blocks of one message.
+class ARINC661_CORE_API MessageReader {
+public:
+    MessageReader(std::span<const std::uint8_t> message, Endian endian);
 
-/// Builds a complete A661_CMD_WIDGET_PARAMETER message (client helper).
-[[nodiscard]] ARINC661_CORE_API std::vector<std::byte> makeWidgetParameterMessage(
-    LayerId layer, ContextId context, WidgetId widget, ParamId param, ParamType type,
-    const PropValue& value, Endian endian = Endian::Little);
+    /// Next layer block; false at the end or when the block is malformed
+    /// (see error()).
+    bool next(LayerBlock& block);
+    /// Iterates the commands of a layer block.
+    static bool nextCommand(const LayerBlock& block, Cursor& cursor, CommandBlock& command, std::string& error);
 
-/// Builds a layer command message (LayerVisible, LayerHide, ...).
-[[nodiscard]] ARINC661_CORE_API std::vector<std::byte> makeLayerCommandMessage(
-    Command command, LayerId layer, ContextId context, Endian endian = Endian::Little);
+    [[nodiscard]] const std::string& error() const { return error_; }
+
+    /// Total length of the first layer block at the start of `buffer`
+    /// (0 when more bytes are needed); `malformed` is set when the header
+    /// cannot be a block start. Used by stream transports (TCP).
+    static std::size_t blockSize(std::span<const std::uint8_t> buffer, Endian endian, bool& malformed);
+
+private:
+    std::span<const std::uint8_t> message_;
+    Endian endian_;
+    std::size_t offset_{0};
+    std::string error_;
+};
+
+// --- writing -----------------------------------------------------------------
+/// Streaming writer of one message.
+class ARINC661_CORE_API MessageWriter {
+public:
+    explicit MessageWriter(Endian endian = Endian::Big) : endian_(endian) {}
+
+    [[nodiscard]] Endian endian() const { return endian_; }
+    [[nodiscard]] bool empty() const { return buffer_.empty(); }
+
+    void beginLayerBlock(std::uint8_t layer, std::uint16_t context);
+    void beginCommand(std::uint16_t id);
+    /// Patches the command size (content is padded to 32 bits).
+    void endCommand();
+    /// Writes END_BLOCK with its 24-bit pad and patches the block size.
+    void endLayerBlock();
+
+    void u8(std::uint8_t v);
+    void u16(std::uint16_t v);
+    void u32(std::uint32_t v);
+    void u64(std::uint64_t v);
+    void f32(float v);
+    void pad(std::size_t n);
+    void bytes(std::span<const std::uint8_t> raw);
+    /// Run-time string: length (incl. NUL) + characters + NUL + pad to 32 bits.
+    void string(std::string_view text);
+    /// Writes one scalar of the wire type.
+    void scalar(catalog::WireType type, const PropValue& value);
+    /// Hands out the finished message.
+    [[nodiscard]] std::vector<std::uint8_t> finish() const { return buffer_; }
+
+private:
+    std::vector<std::uint8_t> buffer_;
+    Endian endian_;
+    std::size_t blockSizePos_{0};
+    std::size_t commandStart_{0};
+    bool inCommand_{false};
+};
+
+// --- parameter structures (4.5.4.5) ------------------------------------------
+/// Fixed size in bytes of the scalar structures (0 = variable sized).
+[[nodiscard]] ARINC661_CORE_API std::size_t structureSize(catalog::ParamStructure structure);
+/// Writes the parameter structure with its values (one, or two for POS_XY),
+/// each encoded with its wire type. Returns false when a value is missing.
+ARINC661_CORE_API bool writeStructure(MessageWriter& writer, catalog::ParamStructure structure,
+                                      std::span<const catalog::WireType> types, std::span<const PropValue> parts);
+/// Reads a parameter structure. Values come back in the order of the
+/// structure's fields: scalar structures give one (or two) values, array
+/// structures give one cell per entry (a structure with Index / Value ...).
+ARINC661_CORE_API bool readStructure(Cursor& cursor, catalog::ParamStructure structure,
+                                     std::span<const catalog::WireType> types, std::vector<PropValue>& values);
+
+/// A661_ERR_* notification command: ExceptionType + UnusedPad (no OEM data).
+ARINC661_CORE_API void writeException(MessageWriter& writer, std::uint16_t errorType);
+
+/// Length of a run-time string field (length word + text + NUL + pad).
+[[nodiscard]] ARINC661_CORE_API std::size_t stringFieldSize(std::string_view text);
 
 } // namespace arinc661::proto

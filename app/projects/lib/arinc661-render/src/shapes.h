@@ -30,6 +30,8 @@ public:
     void clear() { vertices_.clear(); indices_.clear(); }
     [[nodiscard]] bool empty() const { return indices_.empty(); }
     [[nodiscard]] const std::vector<Vertex>& vertices() const { return vertices_; }
+    /// Mutable access, for transforms applied after a subtree was painted.
+    std::vector<Vertex>& vertices() { return vertices_; }
     [[nodiscard]] const std::vector<std::uint32_t>& indices() const { return indices_; }
     [[nodiscard]] std::size_t vertexCount() const { return vertices_.size(); }
     [[nodiscard]] std::size_t indexCount() const { return indices_.size(); }
@@ -48,8 +50,9 @@ public:
     void ellipse(float cx, float cy, float rx, float ry, const Color& color, int segments = 48);
     void ellipseOutline(float cx, float cy, float rx, float ry, float width, const Color& color, int segments = 48);
     /// Arc: angles in degrees, counter-clockwise, 0 = east, 90 = north (up).
+    /// `width` is the thickness of the outline (filled arcs ignore it).
     void arc(float cx, float cy, float rx, float ry, float startDeg, float endDeg, bool closed, bool filled,
-             const Color& color, int segments = 48);
+             const Color& color, int segments = 48, float width = 20.0F);
     void roundedRect(float x, float y, float w, float h, float radius, const Color& color);
     void roundedRectOutline(float x, float y, float w, float h, float radius, float thickness, const Color& color);
 

@@ -1,0 +1,14 @@
+{
+  "id": "unk_300a9a920a238204",
+  "revision": 1,
+  "question": "Which colours, fonts and 3D styles does the reference toolkit show for each StyleSet of the sample Definition File (its Look and Feel files: Swing CSS, synth2, JavaFX CSS)?",
+  "severity": "medium",
+  "domain": "features",
+  "status": "open",
+  "probes": [
+    "Read config/LookAndFeel.xml and the CSS/synth files of the distrib (colorStyleSet.css, synthStyle.xml, jfxStyles.xml)",
+    "Ask the person which UI (DEFAULT, metal, testCSS ...) they use daily"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

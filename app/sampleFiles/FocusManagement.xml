@@ -1,0 +1,494 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="Default" library_version="0" supp_version="6">
+   <model>
+      <prop name="ApplicationId" value="1" />
+   </model>
+   <a661_layer name="MediaLayer" >
+      <model>
+         <prop name="LayerId" value="1" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="sffFocus" type="A661_SFF_FOCUS">
+         <model>
+            <prop name="WidgetIdent" value="1" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="FocusStatus" value="A661_SFF_NOT_FOCUSED" />
+            <prop name="CagedFocus" value="A661_TRUE" />
+         </model>
+      </a661_widget>
+   </a661_layer>
+   <a661_layer name="FocusLayer" >
+      <model>
+         <prop name="LayerId" value="2" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="comboBoxLeft" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="1" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="1500" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="2" />
+                  <entry value="3" />
+                  <entry value="9" />
+                  <entry value="7" />
+                  <entry value="8" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="2" />
+                  <entry value="3" />
+                  <entry value="9" />
+                  <entry value="7" />
+                  <entry value="8" />
+                  <entry value="0" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxTopLeft" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="2" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="3000" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="3" />
+                  <entry value="9" />
+                  <entry value="1" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="3" />
+                  <entry value="9" />
+                  <entry value="1" />
+                  <entry value="0" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxTop" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="3" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3500" />
+            <prop name="PosY" value="3000" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="2" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="4" />
+                  <entry value="5" />
+                  <entry value="9" />
+                  <entry value="1" />
+                  <entry value="2" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="4" />
+                  <entry value="5" />
+                  <entry value="9" />
+                  <entry value="1" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxTopRight" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="4" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="7000" />
+            <prop name="PosY" value="3000" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="3" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="5" />
+                  <entry value="9" />
+                  <entry value="3" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="5" />
+                  <entry value="9" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxRight" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="5" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="7000" />
+            <prop name="PosY" value="1500" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="9" />
+                  <entry value="3" />
+                  <entry value="4" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="6" />
+                  <entry value="7" />
+                  <entry value="9" />
+                  <entry value="3" />
+                  <entry value="4" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="6" />
+                  <entry value="7" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxBottomRight" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="6" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="7000" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="7" />
+                  <entry value="9" />
+                  <entry value="5" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="7" />
+                  <entry value="9" />
+                  <entry value="5" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxBottom" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="7" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3500" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="8" />
+                  <entry value="1" />
+                  <entry value="9" />
+                  <entry value="5" />
+                  <entry value="6" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="8" />
+                  <entry value="1" />
+                  <entry value="9" />
+                  <entry value="5" />
+                  <entry value="6" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxBottomLeft" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="8" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="1" />
+                  <entry value="9" />
+                  <entry value="7" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="1" />
+                  <entry value="9" />
+                  <entry value="7" />
+                  <entry value="0" />
+                  <entry value="0" />
+                  <entry value="0" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+      </a661_widget>
+      <a661_widget name="comboBoxCenter" type="A661_COMBO_BOX">
+         <model>
+            <prop name="WidgetIdent" value="9" />
+            <prop name="Enable" value="A661_TRUE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3500" />
+            <prop name="PosY" value="1500" />
+            <prop name="SizeX" value="3000" />
+            <prop name="SizeY" value="1000" />
+            <prop name="SelectingAreaWidth" value="3000" />
+            <prop name="SelectingAreaHeight" value="3000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="NextFocusedWidget" value="0" />
+            <prop name="MaxNumberOfEntries" value="20" />
+            <prop name="NumberOfEntries" value="3" />
+            <prop name="SelectedEntry" value="1" />
+            <prop name="MaxStringLength" value="20" />
+            <prop name="OpeningEntry" value="1" />
+            <prop name="Alignment" value="A661_CENTER" />
+            <prop name="OpeningMode" value="A661_OPEN_DOWN" />
+            <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+            <arrayprop name="EntryList">
+               <entry value="ONE" />
+               <entry value="TWO" />
+               <entry value="THREE" />
+            </arrayprop>
+         </model>
+         <a661_extension type="A661_DIRECTIONAL_TABBING_EXTENSION">
+            <model>
+               <prop name="NumDirections" value="16" />
+               <arrayprop name="TabDirectionWidgetIdArray">
+                  <entry value="1" />
+                  <entry value="2" />
+                  <entry value="3" />
+                  <entry value="4" />
+                  <entry value="5" />
+                  <entry value="6" />
+                  <entry value="7" />
+                  <entry value="8" />
+                  <entry value="1" />
+                  <entry value="2" />
+                  <entry value="3" />
+                  <entry value="4" />
+                  <entry value="5" />
+                  <entry value="6" />
+                  <entry value="7" />
+                  <entry value="8" />
+               </arrayprop>
+            </model>
+         </a661_extension>
+         <a661_extension type="A661_INITIAL_FOCUS_EXTENSION">
+            <model>
+               <prop name="InitialFocus" value="A661_TRUE" />
+            </model>
+         </a661_extension>
+      </a661_widget>
+   </a661_layer>
+</a661_df>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="2">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="slider" type="A661_SLIDER">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="10000" />
+        <prop name="SizeY" value="10000" />
+        <prop name="StyleSet" value="0" />
+        <prop name="NextFocusedWidget" value="0" />
+        <prop name="AutomaticFocusMotion" value="A661_FALSE" />
+        <prop name="MinValue" value="0.0" />
+        <prop name="MaxValue" value="900.0" />
+        <prop name="Value" value="500.0" />
+        <prop name="MajorTickInterval" value="300.0" />
+        <prop name="ShowMajorLabels" value="A661_TRUE" />
+        <prop name="Orientation" value="A661_RIGHT_TO_LEFT" />
+        <prop name="Alignment" value="A661_CENTER" />
+        <prop name="LsbMultiple" value="10" />
+        <prop name="MinorTickMultiple" value="3" />
+        <prop name="MajorTickReference" value="0.0" />
+      </model>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

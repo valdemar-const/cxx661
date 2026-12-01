@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<symboltable>
+   <symboldefn name="Symbol1">
+      <model>
+         <prop name="Id" value="1"/>
+      </model>
+      <stdrepr>
+         <symboldefncmd name="A661SymSetLineStyle_1" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+            <model>
+               <prop name="Style" value="dotted"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymPolyline_1" type="A661_SYMBOL_DEFN_POLYLINE">
+            <model>
+               <prop name="NumVertices" value="4"/>
+               <prop name="Closed" value="A661_FALSE"/>
+               <arrayprop name="Vertices">
+                  <xyentry x="-355" y="-720"/>
+                  <xyentry x="-355" y="-1076"/>
+                  <xyentry x="355" y="-1076"/>
+                  <xyentry x="355" y="-720"/>
+               </arrayprop>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymArcCircle_5" type="A661_SYMBOL_DEFN_ARC_CIRCLE">
+            <model>
+               <prop name="Filled" value="A661_FALSE"/>
+               <prop name="UnusedPad" value="0"/>
+               <prop name="PosX" value="0"/>
+               <prop name="PosY" value="0"/>
+               <prop name="Radius" value="800"/>
+               <prop name="StartAngle" value="-180"/>
+               <prop name="EndAngle" value="180"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymPolyline_2" type="A661_SYMBOL_DEFN_POLYLINE">
+            <model>
+               <prop name="NumVertices" value="4"/>
+               <prop name="Closed" value="A661_FALSE"/>
+               <arrayprop name="Vertices">
+                  <xyentry x="-355" y="720"/>
+                  <xyentry x="-355" y="1046"/>
+                  <xyentry x="355" y="1046"/>
+                  <xyentry x="355" y="720"/>
+               </arrayprop>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+            <model>
+               <prop name="StringText" value="SYMBOL"/>
+               <prop name="Alignment" value="A661_CENTER"/>
+               <prop name="RotationAngle" value="0"/>
+               <prop name="PosX" value="0"/>
+               <prop name="PosY" value="0"/>						
+            </model>
+         </symboldefncmd>				
+      </stdrepr>
+   </symboldefn>
+   <symboldefn name="Symbol2">
+      <model>
+         <prop name="Id" value="4"/>
+         <prop name="UnusedPad1" value="0"/>
+      </model>
+      <stdrepr>
+         <symboldefncmd name="A661SymSetLineStyle_4" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+            <model>
+               <prop name="Style" value="line1"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymLine_8" type="A661_SYMBOL_DEFN_LINE">
+            <model>
+               <prop name="PosXStart" value="0"/>
+               <prop name="PosYStart" value="650"/>
+               <prop name="PosXEnd" value="0"/>
+               <prop name="PosYEnd" value="1800"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymRectangle_2" type="A661_SYMBOL_DEFN_RECTANGLE">
+            <model>
+               <prop name="Filled" value="A661_TRUE"/>
+               <prop name="PosX" value="-800"/>
+               <prop name="PosY" value="-650"/>
+               <prop name="SizeX" value="1600"/>
+               <prop name="SizeY" value="1300"/>
+            </model>
+         </symboldefncmd>
+      </stdrepr>
+   </symboldefn>
+   <symboldefn name="Symbol3">
+      <model>
+         <prop name="Id" value="5"/>
+      </model>
+      <stdrepr>
+         <symboldefncmd name="A661SymSetLineStyle_5" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+            <model>
+               <prop name="Style" value="line1"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymArcCircle_1" type="A661_SYMBOL_DEFN_ARC_CIRCLE">
+            <model>
+               <prop name="Filled" value="A661_FALSE"/>
+               <prop name="PosX" value="0"/>
+               <prop name="PosY" value="0"/>
+               <prop name="Radius" value="600"/>
+               <prop name="StartAngle" value="-180"/>
+               <prop name="EndAngle" value="180"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymLine_4" type="A661_SYMBOL_DEFN_LINE">
+            <model>
+               <prop name="PosXStart" value="-600"/>
+               <prop name="PosYStart" value="0"/>
+               <prop name="PosXEnd" value="600"/>
+               <prop name="PosYEnd" value="0"/>
+            </model>
+         </symboldefncmd>
+      </stdrepr>
+   </symboldefn>
+
+   <symboldefn name="Symbol4">
+      <model>
+         <prop name="Id" value="9"/>
+         <prop name="UnusedPad1" value="0"/>
+      </model>
+      <stdrepr>
+         <symboldefncmd name="A661SymSetLineStyle_9" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+            <model>
+               <prop name="Style" value="line1"/>
+            </model>
+         </symboldefncmd>
+         <symboldefncmd name="A661SymTriangle_1" type="A661_SYMBOL_DEFN_TRIANGLE">
+            <model>
+               <prop name="Filled" value="A661_TRUE"/>
+               <prop name="PosX" value="-175"/>
+               <prop name="PosY" value="-300"/>
+               <prop name="PosX2" value="0"/>
+               <prop name="PosY2" value="0"/>
+               <prop name="PosX3" value="175"/>
+               <prop name="PosY3" value="-300"/>
+            </model>
+         </symboldefncmd>
+      </stdrepr>
+   </symboldefn>    
+</symboltable>		
+

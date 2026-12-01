@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="Default" library_version="0" supp_version="5">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <a661_layer name="Default" >
+    <model>
+      <prop name="LayerId" value="1" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="20000" />
+      <prop name="Width" value="32000" />
+    </model>
+    <a661_widget name="panel" type="A661_PANEL">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="32000" />
+        <prop name="SizeY" value="20000" />
+        <prop name="StyleSet" value="0" />
+      </model>
+      <a661_widget name="maskContainer" type="A661_MASK_CONTAINER">
+        <model>
+          <prop name="WidgetIdent" value="2" />
+          <prop name="MaskEnabled" value="A661_FALSE" />
+          <prop name="Visible" value="A661_FALSE" />
+          <prop name="PosX" value="16000" />
+          <prop name="PosY" value="14500" />
+          <prop name="MaskReference" value="0" />
+        </model>
+        <a661_widget name="gpArcCircle" type="A661_GP_ARC_CIRCLE">
+          <model>
+            <prop name="WidgetIdent" value="3" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3000" />
+            <prop name="PosY" value="2500" />
+            <prop name="StartAngle" value="-180.0" />
+            <prop name="EndAngle" value="180.0" />
+            <prop name="Radius" value="2000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="green" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="FillIndex" value="lightGray" />
+            <prop name="Halo" value="A661_FALSE" />
+          </model>
+        </a661_widget>
+        <a661_widget name="gpRectangle" type="A661_GP_RECTANGLE">
+          <model>
+            <prop name="WidgetIdent" value="4" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="-12000" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="6000" />
+            <prop name="SizeY" value="2000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="lightGray" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="FillIndex" value="lightGray" />
+            <prop name="Halo" value="A661_FALSE" />
+          </model>
+        </a661_widget>
+      </a661_widget>
+      <a661_widget name="maskContainer_1" type="A661_MASK_CONTAINER">
+        <model>
+          <prop name="WidgetIdent" value="5" />
+          <prop name="MaskEnabled" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="0" />
+          <prop name="PosY" value="0" />
+          <prop name="MaskReference" value="2" />
+        </model>
+        <a661_widget name="gpArcCircle_1" type="A661_GP_ARC_CIRCLE">
+          <model>
+            <prop name="WidgetIdent" value="6" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3000" />
+            <prop name="PosY" value="3000" />
+            <prop name="StartAngle" value="-180.0" />
+            <prop name="EndAngle" value="180.0" />
+            <prop name="Radius" value="2000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="lightGray" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="FillIndex" value="lightGray" />
+            <prop name="Halo" value="A661_FALSE" />
+          </model>
+        </a661_widget>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

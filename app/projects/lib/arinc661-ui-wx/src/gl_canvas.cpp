@@ -2,6 +2,7 @@
 
 #include <glad/gl.h> // before any other GL header (wx includes <GL/gl.h> on X11)
 
+#include <algorithm>
 #include <vector>
 
 #include <wx/choicdlg.h>
@@ -11,7 +12,6 @@
 
 #include "arinc661/core/logging.h"
 #include "arinc661/core/runtime.h"
-#include "arinc661/core/widget_library.h"
 #include "arinc661/wx/panels.h"
 
 namespace arinc661::wxui {
@@ -37,6 +37,15 @@ GLADapiproc loadGlFunction(const char* name)
     return wxGLContext::GetProcAddress<GLADapiproc>(wxString::FromAscii(name));
 }
 
+/// Entries of a string array parameter of a widget (EntryList, LabelStringArray ...).
+std::vector<std::string> stringArray(const Widget& widget, const char* name)
+{
+    if (const Prop* p = widget.find(name)) {
+        if (auto v = get_if<std::vector<std::string>>(&p->value)) return *v;
+    }
+    return {};
+}
+
 } // namespace
 
 wxBEGIN_EVENT_TABLE(LayerCanvas, wxGLCanvas)
@@ -56,7 +65,7 @@ LayerCanvas::LayerCanvas(wxWindow* parent, CdsDefinition& def, CdsRuntime* runti
       def_(def), runtime_(runtime), text_(text), images_(images), background_(background), timer_(this)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
-    SetMinSize(wxSize(320, 240));
+    SetMinSize(wxSize(200, 200));
     // OpenGL 3.3 Core profile, forward compatible (no deprecated entry points)
     wxGLContextAttrs contextAttributes;
     contextAttributes.CoreProfile().MajorVersion(3).MinorVersion(3).ForwardCompatible().PlatformDefaults().EndList();
@@ -136,32 +145,52 @@ bool LayerCanvas::ensureContext()
     return true;
 }
 
-render::LayerViewport LayerCanvas::viewportFor(const Layer& layer, const LayerPlacement& p) const
+void LayerCanvas::setZoom(double zoom)
+{
+    zoom_ = std::clamp(zoom, 0.25, 8.0);
+    requestRefresh();
+}
+
+wxRect LayerCanvas::layerRect(const Layer& layer) const
+{
+    const wxSize size = GetClientSize();
+    wxRect rect(0, 0, size.GetWidth(), size.GetHeight());
+    if (layer.width > 0 && layer.height > 0 && size.GetWidth() > 0 && size.GetHeight() > 0) {
+        const double aspect = static_cast<double>(layer.width) / static_cast<double>(layer.height);
+        int w = size.GetWidth();
+        int h = static_cast<int>(static_cast<double>(w) / aspect);
+        if (h > size.GetHeight()) {
+            h = size.GetHeight();
+            w = static_cast<int>(static_cast<double>(h) * aspect);
+        }
+        // zoomed layers grow around the centre of the canvas (the overflow is clipped)
+        w = static_cast<int>(static_cast<double>(w) * zoom_);
+        h = static_cast<int>(static_cast<double>(h) * zoom_);
+        rect = wxRect((size.GetWidth() - w) / 2, (size.GetHeight() - h) / 2, w, h);
+    }
+    return rect;
+}
+
+render::LayerViewport LayerCanvas::viewportFor(const Layer& layer) const
 {
     render::LayerViewport v;
     v.canvasHeight = std::max(GetClientSize().GetHeight(), 1);
-    if (layers_.size() == 1) {
-        // a single layer fills the canvas, keeping its aspect ratio
-        const wxSize size = GetClientSize();
-        if (size.GetWidth() > 0 && size.GetHeight() > 0 && layer.width > 0 && layer.height > 0) {
-            const double aspect = static_cast<double>(layer.width) / static_cast<double>(layer.height);
-            int w = size.GetWidth();
-            int h = static_cast<int>(static_cast<double>(w) / aspect);
-            if (h > size.GetHeight()) {
-                h = size.GetHeight();
-                w = static_cast<int>(static_cast<double>(h) * aspect);
-            }
-            v.x = (size.GetWidth() - w) / 2;
-            v.y = (size.GetHeight() - h) / 2;
-            v.width = w;
-            v.height = h;
+    for (const CanvasLayer& entry : layers_) {
+        if (entry.layer != &layer) continue;
+        if (entry.width > 0 && entry.height > 0) {
+            v.x = entry.x;
+            v.y = entry.y;
+            v.width = entry.width;
+            v.height = entry.height;
             return v;
         }
+        break;
     }
-    v.x = p.x;
-    v.y = p.y;
-    v.width = p.width;
-    v.height = p.height;
+    const wxRect rect = layerRect(layer);
+    v.x = rect.GetX();
+    v.y = rect.GetY();
+    v.width = rect.GetWidth();
+    v.height = rect.GetHeight();
     return v;
 }
 
@@ -197,7 +226,7 @@ bool LayerCanvas::drawFrame()
     glad_.Clear(GL_COLOR_BUFFER_BIT);
     for (const CanvasLayer& entry : layers_) {
         if (entry.layer == nullptr || !entry.layer->visible) continue;
-        const render::LayerViewport viewport = viewportFor(*entry.layer, entry.placement);
+        const render::LayerViewport viewport = viewportFor(*entry.layer);
         if (viewport.empty()) continue;
         renderer_->renderLayer(glad_, *entry.layer, viewport, runtime_, options_);
     }
@@ -222,7 +251,7 @@ const Layer* LayerCanvas::layerAt(wxPoint px, int& localX, int& localY) const
 {
     for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
         if (it->layer == nullptr || !it->layer->visible) continue;
-        const render::LayerViewport v = viewportFor(*it->layer, it->placement);
+        const render::LayerViewport v = viewportFor(*it->layer);
         if (px.x >= v.x && px.y >= v.y && px.x < v.x + v.width && px.y < v.y + v.height) {
             localX = px.x - v.x;
             localY = px.y - v.y;
@@ -239,7 +268,7 @@ void LayerCanvas::onMouse(wxMouseEvent& event)
     } else if (event.LeftUp()) {
         handlePointer(event, CdsRuntime::PointerAction::Up);
     } else if (event.Dragging() && mouseCaptured_) {
-        handlePointer(event, CdsRuntime::PointerAction::Enter);
+        handlePointer(event, CdsRuntime::PointerAction::Move);
     } else {
         event.Skip();
     }
@@ -247,34 +276,34 @@ void LayerCanvas::onMouse(wxMouseEvent& event)
 
 void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction action)
 {
-    if (runtime_ == nullptr) return;
     const wxPoint px = event.GetPosition();
     int localX = 0;
     int localY = 0;
     const Layer* layer = layerAt(px, localX, localY);
-    if (layer == nullptr) return;
-    double x = 0;
-    double y = 0;
-    for (const CanvasLayer& entry : layers_) {
-        if (entry.layer == layer) {
-            render::Renderer::pixelToLayer(*layer, viewportFor(*entry.layer, entry.placement), localX, localY, x, y);
-            break;
-        }
+    const Layer* hitLayer = layer;
+    const Widget* hit = nullptr;
+    if (layer != nullptr) {
+        double x = 0;
+        double y = 0;
+        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), localX, localY, x, y);
+        hit = hitTest(*layer, x, y);
     }
-    const Widget* hit = hitTest(*layer, x, y);
-    Layer* mutableLayer = def_.findLayer(layer->id, layer->context);
+    if (action == CdsRuntime::PointerAction::Down && onWidgetClicked) {
+        onWidgetClicked(*hitLayer, hit);
+    }
+    if (runtime_ == nullptr || layer == nullptr) return;
+    Layer* mutableLayer = def_.findLayer(layer->id);
     Widget* widget = hit != nullptr && mutableLayer != nullptr ? mutableLayer->findWidget(hit->id) : nullptr;
 
     if (action == CdsRuntime::PointerAction::Down) {
         mouseCaptured_ = true;
-        if (onWidgetClicked) onWidgetClicked(*layer, hit);
         if (widget == nullptr || !isInteractiveWidget(*widget)) return;
-        if (widget->type == "A661_EDIT_BOX_STRING" || widget->type == "A661_EDIT_BOX_NUMERIC"
-            || widget->type == "A661_COMBO_BOX") {
+        if (widget->type.starts_with("A661_EDIT_BOX_") || widget->type.starts_with("A661_COMBO_BOX")) {
             pressWidgetId_ = widget->id; // opened on release
+            runtime_->focusWidget(layer->id, widget->id);
             return;
         }
-        runtime_->handlePointer(*mutableLayer, *widget, CdsRuntime::PointerAction::Down, x, y);
+        runtime_->handlePointer(*mutableLayer, *widget, CdsRuntime::PointerAction::Down, 0.0, 0.0);
     } else if (action == CdsRuntime::PointerAction::Up) {
         const bool wasDragging = mouseCaptured_;
         mouseCaptured_ = false;
@@ -289,9 +318,11 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
             return;
         }
         if (!wasDragging || !isInteractiveWidget(*widget)) return;
-        runtime_->handlePointer(*mutableLayer, *widget, CdsRuntime::PointerAction::Up, x, y);
-    } else if (isInteractiveWidget(*widget)
-               && (widget->type == "A661_SLIDER" || widget->type == "A661_SCROLL_BAR")) {
+        runtime_->handlePointer(*mutableLayer, *widget, CdsRuntime::PointerAction::Up, 0.0, 0.0);
+    } else if (widget != nullptr && (widget->type == "A661_SLIDER" || widget->type == "A661_SCROLL_LIST")) {
+        double x = 0;
+        double y = 0;
+        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), localX, localY, x, y);
         runtime_->dragValue(*mutableLayer, *widget, x, y);
     }
     requestRefresh();
@@ -299,12 +330,13 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
 
 void LayerCanvas::editInline(Layer& layer, Widget& widget)
 {
-    if (widget.type == "A661_COMBO_BOX") {
-        const std::vector<std::string> entries = splitList(widget.text("Entries"));
+    const wxString title = widgetLabel(widget);
+    if (widget.type.starts_with("A661_COMBO_BOX")) {
+        const std::vector<std::string> entries = stringArray(widget, "EntryList");
         if (entries.empty()) return;
         wxArrayString choices;
         for (const auto& e : entries) choices.Add(wxString::FromUTF8(e));
-        wxSingleChoiceDialog dialog(this, "Select an entry", widgetLabel(widget), choices);
+        wxSingleChoiceDialog dialog(this, "Select an entry", title, choices);
         const int selected = static_cast<int>(widget.integer("SelectedEntry", 0));
         dialog.SetSelection(selected >= 0 && selected < static_cast<int>(choices.size()) ? selected : 0);
         if (dialog.ShowModal() == wxID_OK) {
@@ -312,19 +344,9 @@ void LayerCanvas::editInline(Layer& layer, Widget& widget)
         }
         return;
     }
-    wxTextEntryDialog dialog(this, "New value", widgetLabel(widget), wxString::FromUTF8(widget.text("A661_VALUE")));
+    wxTextEntryDialog dialog(this, "New value", title, wxString::FromUTF8(widget.text("LabelString")));
     if (dialog.ShowModal() != wxID_OK) return;
-    std::string value = dialog.GetValue().ToStdString();
-    if (widget.type == "A661_EDIT_BOX_NUMERIC") {
-        if (const auto number = parseReal(value)) {
-            const auto minMax = static_cast<int>(widget.integer("MinMaxValue", 0));
-            const double min = widget.real("MinValue", 0.0);
-            const double max = widget.real("MaxValue", 100.0);
-            if ((minMax == 1 || minMax == 3) && *number < min) value = toString(PropValue(min));
-            if ((minMax == 2 || minMax == 3) && *number > max) value = toString(PropValue(max));
-        }
-    }
-    runtime_->commitText(layer, widget, value);
+    runtime_->commitText(layer, widget, dialog.GetValue().ToStdString());
 }
 
 wxImage LayerCanvas::captureImage()

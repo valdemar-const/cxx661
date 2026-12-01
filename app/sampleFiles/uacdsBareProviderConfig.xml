@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<uaCdsInterface xmlns="http://www.aviation-ia.com/aeec/SupportFiles/661-5/uacdsinterface"
+                xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+                xs:schemaLocation="http://www.aviation-ia.com/aeec/SupportFiles/661-5/uacdsinterface UACDSInterface.xsd"
+                applicationId="1">
+   <uaCdsInterfaceDefinition> 
+      <interfaces>      
+         <commandInterfaces>
+            <commandInterface name="val1"/>
+            <commandInterface name="val2"/>    
+            <commandInterface name="layerActive"/>
+         </commandInterfaces>
+         <notificationInterfaces>
+            <notificationInterface name="TheToggle"/> 
+            <notificationInterface name="TheToggleState"/>             
+         </notificationInterfaces>         
+      </interfaces>   
+      <graphicalGroups>
+         <graphicalGroup name="commands">
+            <commands>                             
+               <command commandInterfaceRef="layerActive">
+                  <request layerIdent="56" layerRequest="A661_REQ_LAYER_ACTIVE" />
+               </command>                   
+               <command commandInterfaceRef="val1">
+                  <setParameter layerIdent="56" widgetIdent="55" widgetType="A661_LABEL" widgetParameter="A661_POS_X" />
+               </command>
+               <command commandInterfaceRef="val2">
+                  <setParameter layerIdent="56" widgetIdent="55" widgetType="A661_LABEL" widgetParameter="A661_STRING" />
+               </command> 
+            </commands>  
+            <notifications> 
+               <notification notificationInterfaceRef="TheToggle">
+                  <widgetEvent layerIdent="56" widgetIdent="56" widgetType="A661_TOGGLE_BUTTON" widgetEvent="A661_EVT_STATE_CHANGE">
+                     <notificationData notificationAttributeName="InnerState" notificationInterfaceRef="TheToggleState"/>
+                  </widgetEvent>
+               </notification>
+            </notifications>              
+         </graphicalGroup>      
+      </graphicalGroups>    
+   </uaCdsInterfaceDefinition>       
+</uaCdsInterface>

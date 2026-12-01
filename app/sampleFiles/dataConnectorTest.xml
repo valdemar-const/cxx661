@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="WidgetSet1" library_version="0" supp_version="2">
+   <model>
+      <prop name="ApplicationId" value="1" />
+   </model>
+   <a661_layer name="Rectangle1" >
+      <model>
+         <prop name="MinWidgetIdent" value="1" />
+         <prop name="MaxWidgetIdent" value="65535" />
+         <prop name="LayerId" value="2" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="Rect_B3" type="A661_GP_RECTANGLE">
+         <model>
+            <prop name="WidgetIdent" value="5" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="1000" />
+            <prop name="PosY" value="1000" />
+            <prop name="SizeX" value="5000" />
+            <prop name="SizeY" value="5000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="red" />
+            <prop name="Filled" value="A661_TRUE" />
+            <prop name="FillIndex" value="red" />
+            <prop name="Halo" value="A661_FALSE" />
+         </model>
+      </a661_widget>
+   </a661_layer>
+  <a661_layer name="Rectangle2" >
+      <model>
+         <prop name="MinWidgetIdent" value="1" />
+         <prop name="MaxWidgetIdent" value="65535" />
+         <prop name="LayerId" value="3" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="Rect_B3" type="A661_GP_RECTANGLE">
+         <model>
+            <prop name="WidgetIdent" value="5" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="2000" />
+            <prop name="PosY" value="2000" />
+            <prop name="SizeX" value="5000" />
+            <prop name="SizeY" value="5000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="green" />
+            <prop name="Filled" value="A661_TRUE" />
+            <prop name="FillIndex" value="green" />
+            <prop name="Halo" value="A661_FALSE" />
+         </model>
+      </a661_widget>
+   </a661_layer>
+  <a661_layer name="Rectangle3" >
+      <model>
+         <prop name="MinWidgetIdent" value="1" />
+         <prop name="MaxWidgetIdent" value="65535" />
+         <prop name="LayerId" value="4" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+      <a661_widget name="Rect_B3" type="A661_GP_RECTANGLE">
+         <model>
+            <prop name="WidgetIdent" value="5" />
+            <prop name="Anonymous" value="A661_FALSE" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="3000" />
+            <prop name="PosY" value="3000" />
+            <prop name="SizeX" value="5000" />
+            <prop name="SizeY" value="5000" />
+            <prop name="StyleSet" value="0" />
+            <prop name="ColorIndex" value="blue" />
+            <prop name="Filled" value="A661_TRUE" />
+            <prop name="FillIndex" value="blue" />
+            <prop name="Halo" value="A661_FALSE" />
+         </model>
+      </a661_widget>
+   </a661_layer>   
+</a661_df>

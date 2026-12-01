@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="WidgetSet1" library_version="0" supp_version="6">
+   <model>
+      <prop name="ApplicationId" value="1" />
+   </model>
+   <a661_layer name="WidgetSet1" >
+      <model>
+         <prop name="LayerId" value="56" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="10000" />
+         <prop name="Width" value="10000" />
+      </model>
+   </a661_layer>
+</a661_df>

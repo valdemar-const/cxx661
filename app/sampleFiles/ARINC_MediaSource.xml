@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="mapHorz" library_version="0" supp_version="2">
+   <model>
+      <prop name="ApplicationId" value="1" />
+   </model>
+   <a661_layer name="MediaSOurce" >
+      <model>
+         <prop name="MinWidgetIdent" value="1" />
+         <prop name="MaxWidgetIdent" value="65535" />
+         <prop name="LayerId" value="1" />
+         <prop name="ContextNumber" value="0" />
+         <prop name="Height" value="12000" />
+         <prop name="Width" value="12000" />
+      </model>
+      <a661_widget name="externalSource" type="A661_EXTERNAL_SOURCE">
+         <model>
+            <prop name="WidgetIdent" value="5" />
+            <prop name="Visible" value="A661_TRUE" />
+            <prop name="PosX" value="0" />
+            <prop name="PosY" value="0" />
+            <prop name="SizeX" value="12000" />
+            <prop name="SizeY" value="12000" />
+            <prop name="SourceReference" value="2" />
+            <prop name="SourceX" value="0" />
+            <prop name="SourceY" value="0" />
+            <prop name="SourceDX" value="0" />
+            <prop name="SourceDY" value="0" />
+            <prop name="StyleSet" value="0" />
+         </model>
+      </a661_widget>
+   </a661_layer>
+</a661_df>

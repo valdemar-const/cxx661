@@ -2,6 +2,7 @@
 // Core context, the reentrant glad loader and the renderer.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -11,17 +12,19 @@
 #include <wx/glcanvas.h>
 #include <wx/timer.h>
 
-#include "arinc661/core/config.h"
 #include "arinc661/core/runtime.h"
 #include "arinc661/render/renderer.h"
 #include "arinc661/wx/export.h"
 
 namespace arinc661::wxui {
 
-/// One layer on the canvas.
+/// One layer on the canvas: where it is drawn (pixels, origin top-left).
 struct ARINC661_UI_WX_API CanvasLayer {
     const Layer* layer{nullptr};
-    LayerPlacement placement;
+    int x{0};
+    int y{0};
+    int width{0}; // 0 = the layer fills the canvas (aspect ratio kept)
+    int height{0};
 };
 
 /// Shows layers with OpenGL; forwards clicks to the runtime and reports the
@@ -44,6 +47,9 @@ public:
     /// `setContinuousRepaint(true)` (screenshot checks).
     void setAnimation(int fps);
     void setContinuousRepaint(bool continuous) { continuous_ = continuous; }
+    /// Zoom of the layers that fill the canvas (1 = fitted).
+    void setZoom(double zoom);
+    [[nodiscard]] double zoom() const { return zoom_; }
 
     [[nodiscard]] std::uint64_t frameCount() const { return frames_; }
     /// Pixel size of the canvas.
@@ -52,8 +58,10 @@ public:
     [[nodiscard]] wxImage captureImage();
     /// Writes the current picture (after a frame) to a PNG file.
     bool savePicture(const std::filesystem::path& file);
+    /// Viewport (pixels, relative to the canvas) of the layer filling the canvas.
+    [[nodiscard]] wxRect layerRect(const Layer& layer) const;
 
-    /// A click on a widget (layer units position given in layer coordinates).
+    /// A click on a widget (nullptr when the click hit no widget).
     std::function<void(const Layer& layer, const Widget* widget)> onWidgetClicked;
     /// Fired after each painted frame (screenshot logic).
     std::function<void(std::uint64_t frame)> onFrame;
@@ -68,7 +76,7 @@ private:
     /// Draws all layers; returns false when the GL context is not usable.
     bool drawFrame();
     [[nodiscard]] const Layer* layerAt(wxPoint px, int& localX, int& localY) const;
-    [[nodiscard]] render::LayerViewport viewportFor(const Layer& layer, const LayerPlacement& p) const;
+    [[nodiscard]] render::LayerViewport viewportFor(const Layer& layer) const;
     void handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction action);
     void editInline(Layer& layer, Widget& widget);
 
@@ -87,7 +95,7 @@ private:
     bool dirty_{true};
     bool continuous_{false};
     bool mouseCaptured_{false};
-    bool dragging_{false};
+    double zoom_{1.0};
     std::uint32_t pressWidgetId_{0}; // edit box / combo box waiting for its release click
     std::uint64_t frames_{0};
     std::uint64_t lastRevision_{0};

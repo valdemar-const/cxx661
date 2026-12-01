@@ -1,0 +1,14 @@
+{
+  "id": "unk_127e12c70fef4278",
+  "revision": 1,
+  "question": "Which editor/client menu items of the original have no counterpart in the port yet (Search, Set Background, Background Parameters, Settings, Convert, Undo/Redo, Align/Distribute, Open recent DFs persistence, plugin menus Scenarios/Scripting)?",
+  "severity": "low",
+  "domain": "features",
+  "status": "open",
+  "probes": [
+    "Compare the menu bar of the port's windows with the report of the original menus (EditorMenuFactory.java, ClientWrapper.java)",
+    "Ask the person which of these they need first"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

@@ -1,519 +1,780 @@
 #include "arinc661/core/runtime.h"
 
 #include <algorithm>
-#include <cmath>
+#include <unordered_set>
 
 #include "arinc661/core/logging.h"
-#include "arinc661/core/widget_library.h"
 
 namespace arinc661 {
 
 namespace {
 
-const WidgetLibrary& lib()
+using catalog::EventStructure;
+using catalog::ParamStructure;
+using catalog::WireType;
+
+const std::int64_t* intOf(const PropValue& value)
 {
-    return WidgetLibrary::standard();
+    return get_if<std::int64_t>(&value);
 }
 
-std::shared_ptr<spdlog::logger> logger()
+/// Value of a parameter as read from a widget (for event parameters).
+PropValue paramValue(const Widget& widget, std::string_view arincId, const WidgetCatalog& catalog)
 {
-    return log::get(log::protocol);
-}
-
-/// Finds `target` (a container somewhere in `root`'s subtree) as mutable.
-Widget* findContainer(Widget& root, const Widget* target)
-{
-    if (&root == target) return &root;
-    for (auto& child : root.children) {
-        if (Widget* found = findContainer(child, target)) return found;
+    if (const catalog::ParamDef* def = catalog.findParamByArincId(widget.type, arincId)) {
+        if (const Prop* p = widget.find(def->name)) return p->value;
     }
-    return nullptr;
+    return std::monostate{};
 }
 
-bool contains(const Widget& w, double x, double y)
+/// Wire types of the parameters an event carries.
+std::vector<WireType> eventTypes(const WidgetCatalog& catalog, const std::string& type, const catalog::EventDef& event)
 {
-    const Extent s = effectiveExtent(w);
-    if (s.w <= 0 || s.h <= 0) {
-        return false;
+    std::vector<WireType> types;
+    for (std::size_t i = 0; i < event.paramCount; ++i) {
+        WireType wireType = WireType::Long;
+        if (const catalog::ParamDef* def = catalog.findParamByArincId(type, event.params[i])) wireType = def->type;
+        types.push_back(wireType);
     }
-    return x >= static_cast<double>(w.posX()) && y >= static_cast<double>(w.posY())
-           && x < static_cast<double>(w.posX() + s.w) && y < static_cast<double>(w.posY() + s.h);
+    return types;
 }
-
-const char* const kInteractiveTypes[] = {
-    "A661_PUSH_BUTTON",     "A661_TOGGLE_BUTTON",   "A661_CHECK_BOX",     "A661_RADIO_BUTTON",
-    "A661_EDIT_BOX_NUMERIC", "A661_EDIT_BOX_STRING", "A661_SLIDER",       "A661_SCROLL_BAR",
-    "A661_COMBO_BOX",
-};
 
 } // namespace
 
-bool isInteractiveWidget(const Widget& widget)
+CdsRuntime::CdsRuntime(CdsDefinition& def, RuntimeOptions options) : def_(def), options_(options)
 {
-    for (const char* type : kInteractiveTypes) {
-        if (widget.type == type) {
-            // the Definition File may opt out explicitly with Interactive=A661_FALSE
-            if (const Prop* p = widget.find("Interactive"); p != nullptr) {
-                if (auto b = std::get_if<bool>(&p->value)) return *b;
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
-Extent effectiveExtent(const Widget& w)
-{
-    std::int64_t width = w.width(0);
-    std::int64_t height = w.height(0);
-    if (width > 0 && height > 0) {
-        return {width, height};
-    }
-    const std::string_view type = w.type;
-    if (type == "A661_PUSH_BUTTON" || type == "A661_TOGGLE_BUTTON" || type == "A661_CHECK_BOX"
-        || type == "A661_RADIO_BUTTON") {
-        return {width > 0 ? width : 1800, height > 0 ? height : 600};
-    }
-    if (type == "A661_EDIT_BOX_NUMERIC" || type == "A661_EDIT_BOX_STRING" || type == "A661_COMBO_BOX") {
-        return {width > 0 ? width : 3000, height > 0 ? height : 600};
-    }
-    if (type == "A661_SLIDER" || type == "A661_SCROLL_BAR") {
-        const bool vertical = w.integer("A661_ORIENTATION", 0) == 1;
-        return vertical ? Extent{width > 0 ? width : 400, height > 0 ? height : 3000}
-                        : Extent{width > 0 ? width : 3000, height > 0 ? height : 400};
-    }
-    return {width, height};
-}
-
-const Widget* hitTest(const Layer& layer, double x, double y)
-{
-    // Coordinates handed to `search` are relative to the widget's parent.
-    std::function<const Widget*(const Widget&, double, double)> search =
-        [&](const Widget& w, double lx, double ly) -> const Widget* {
-        if (!w.isVisible()) {
-            return nullptr;
-        }
-        const bool inside = contains(w, lx, ly);
-        if (inside && lib().isContainer(w.type)) {
-            const double cx = lx - static_cast<double>(w.posX());
-            const double cy = ly - static_cast<double>(w.posY());
-            for (auto it = w.children.rbegin(); it != w.children.rend(); ++it) {
-                if (const Widget* hit = search(*it, cx, cy); hit != nullptr) {
-                    return hit;
-                }
-            }
-        }
-        return inside ? &w : nullptr;
-    };
-    for (auto it = layer.widgets.rbegin(); it != layer.widgets.rend(); ++it) {
-        if (const Widget* hit = search(*it, x, y); hit != nullptr) {
-            return hit;
-        }
-    }
-    return nullptr;
-}
-
-// ---------------------------------------------------------------------------
-// CdsRuntime
-// ---------------------------------------------------------------------------
-
-CdsRuntime::CdsRuntime(CdsDefinition& def, RuntimeOptions options)
-    : def_(def), options_(options)
-{
-    for (auto& layer : def_.layers) {
-        layer.visible = true;
-        layer.active = true;
+    if (!options.autoVisible) {
+        for (auto& layer : def_.layers) layer.visible = false;
     }
 }
 
 void CdsRuntime::changed()
 {
     ++revision_;
-    if (onChanged) {
-        onChanged();
-    }
+    if (onChanged) onChanged();
 }
 
-void CdsRuntime::pushLayerAddress(proto::MessageWriter& w, const Layer& layer, const Widget& widget)
+std::string CdsRuntime::describe(const PropValue& value)
 {
-    w.address(layer.id, layer.context);
-    w.u32(widget.id);
+    return toString(value);
 }
 
-ApplyStats CdsRuntime::applyMessage(std::span<const std::byte> message, std::vector<std::byte>& reply)
+void CdsRuntime::record(RuntimeTrace::Kind kind, const proto::LayerBlock& block, WidgetId widget, std::uint16_t id,
+                        std::string text)
 {
-    ApplyStats stats;
-    proto::MessageReader reader(message);
-    if (!reader.valid()) {
-        logger()->warn("rejecting message: {}", reader.error());
-        proto::MessageWriter w(proto::Endian::Little);
-        w.beginBlock(static_cast<std::uint32_t>(proto::Command::ErrWrongArincId));
-        w.u32(0);
-        w.u32(0);
-        w.endBlock();
-        reply = w.finish();
-        stats.errors = 1;
-        return stats;
-    }
-    proto::MessageWriter w(reader.endian());
-    proto::CommandBlock block;
-    bool structureError = false;
+    RuntimeTrace entry;
+    entry.kind = kind;
+    entry.layer = block.layer;
+    entry.context = block.context;
+    entry.widget = widget;
+    entry.id = id;
+    entry.text = std::move(text);
+    trace.push_back(std::move(entry));
+    if (trace.size() > maxTrace) trace.erase(trace.begin(), trace.end() - static_cast<std::ptrdiff_t>(maxTrace));
+}
 
-    auto reportError = [&](proto::Command error, std::uint32_t original) {
-        w.beginBlock(static_cast<std::uint32_t>(error));
-        w.u32(original);
-        w.u32(0);
-        w.endBlock();
-        ++stats.errors;
-    };
+void CdsRuntime::sendError(proto::MessageWriter& writer, const proto::LayerBlock& block, std::uint16_t errorType,
+                           const std::string& reason)
+{
+    proto::writeException(writer, errorType);
+    record(RuntimeTrace::Kind::Error, block, 0, errorType, reason);
+}
 
-    while (reader.next(block)) {
-        ++stats.blocks;
-        const auto command = static_cast<proto::Command>(block.id);
-        proto::ByteCursor c(block.data, reader.endian());
-        switch (command) {
-        case proto::Command::LayerVisible:
-        case proto::Command::LayerHide:
-        case proto::Command::LayerActive:
-        case proto::Command::LayerInactive: {
-            const proto::LayerAddress a = c.address();
-            if (c.failed()) {
-                structureError = true;
-                break;
-            }
-            Layer* layer = def_.findLayer(a.layer, a.context);
-            if (layer == nullptr) {
-                logger()->warn("{}: unknown layer {} / {}", proto::commandName(block.id), a.layer, a.context);
-                reportError(proto::Command::ErrLayerUnknown, block.id);
-                break;
-            }
-            if (command == proto::Command::LayerVisible) layer->visible = true;
-            if (command == proto::Command::LayerHide) layer->visible = false;
-            if (command == proto::Command::LayerActive) layer->active = true;
-            if (command == proto::Command::LayerInactive) layer->active = false;
-            ++stats.applied;
-            changed();
-            break;
+// --- parameters -----------------------------------------------------------------------
+
+bool CdsRuntime::applyArray(const Widget& widget, const catalog::MessageDef& message, std::vector<PropValue>& cells,
+                            std::string& error)
+{
+    const WidgetCatalog& catalog = def_.widgets();
+    // the array properties the cells update, in the order of the message parts
+    std::vector<Prop*> targets;
+    for (std::size_t i = 0; i < message.partCount; ++i) {
+        const catalog::ParamDef* def = catalog.findParamByArincId(widget.type, message.parts[i]);
+        if (def == nullptr) {
+            error = "unknown parameter " + std::string(message.parts[i]);
+            return false;
         }
-        case proto::Command::LayerAllVisible:
-        case proto::Command::LayerAllHide:
-            for (auto& layer : def_.layers) {
-                layer.visible = command == proto::Command::LayerAllVisible;
-            }
-            ++stats.applied;
-            changed();
+        targets.push_back(const_cast<Prop*>(widget.find(def->name)));
+    }
+    for (const auto& cell : cells) {
+        const auto* structure = get_if<StructValue>(&cell);
+        if (structure == nullptr) continue;
+        std::int64_t index = 0;
+        if (const PropValue* v = structure->find("Index")) {
+            if (const auto* i = intOf(*v)) index = *i;
+        }
+        const PropValue* value1 = structure->find("Value");
+        const PropValue* value2 = structure->find("Value2");
+        const PropValue* string = structure->find("String");
+        const PropValue* enable = structure->find("Enable");
+        const auto setInt = [&](Prop* target, std::int64_t value) {
+            if (target == nullptr) return;
+            auto* array = get_if<std::vector<std::int64_t>>(&target->value);
+            if (array == nullptr) target->value = std::vector<std::int64_t>{};
+            array = get_if<std::vector<std::int64_t>>(&target->value);
+            if (static_cast<std::size_t>(index) >= array->size()) array->resize(static_cast<std::size_t>(index) + 1, 0);
+            (*array)[static_cast<std::size_t>(index)] = value;
+        };
+        const auto setString = [&](Prop* target, const std::string& value) {
+            if (target == nullptr) return;
+            auto* array = get_if<std::vector<std::string>>(&target->value);
+            if (array == nullptr) target->value = std::vector<std::string>{};
+            array = get_if<std::vector<std::string>>(&target->value);
+            if (static_cast<std::size_t>(index) >= array->size()) array->resize(static_cast<std::size_t>(index) + 1);
+            (*array)[static_cast<std::size_t>(index)] = value;
+        };
+        switch (message.structure) {
+        case ParamStructure::StringArray:
+            if (string != nullptr) setString(targets.empty() ? nullptr : targets[0], toString(*string));
             break;
-        case proto::Command::WidgetParameter: {
-            const proto::LayerAddress a = c.address();
-            const WidgetId widgetId = c.u32();
-            const ParamId paramId = c.u16();
-            const auto type = static_cast<ParamType>(c.u8());
-            PropValue value = c.value(type);
-            if (c.failed()) {
-                structureError = true;
-                break;
+        case ParamStructure::EntryArray:
+            if (enable != nullptr && targets.size() > 0) setInt(targets[0], *intOf(*enable));
+            if (string != nullptr && targets.size() > 1) setString(targets[1], toString(*string));
+            break;
+        case ParamStructure::LongLongArray:
+        case ParamStructure::BoundaryArray: {
+            if (targets.empty()) break;
+            auto* array = get_if<std::vector<std::int64_t>>(&targets[0]->value);
+            if (array == nullptr) {
+                targets[0]->value = std::vector<std::int64_t>{};
+                array = get_if<std::vector<std::int64_t>>(&targets[0]->value);
             }
-            Layer* layer = def_.findLayer(a.layer, a.context);
-            if (layer == nullptr) {
-                logger()->warn("{}: unknown layer {} / {}", proto::commandName(block.id), a.layer, a.context);
-                reportError(proto::Command::ErrLayerUnknown, block.id);
-                break;
+            const std::size_t per = message.structure == ParamStructure::BoundaryArray ? 3 : 2;
+            const std::size_t base = static_cast<std::size_t>(index) * per;
+            if (base + per > array->size()) array->resize(base + per, 0);
+            (*array)[base] = value1 != nullptr && intOf(*value1) != nullptr ? *intOf(*value1) : 0;
+            (*array)[base + 1] = value2 != nullptr && intOf(*value2) != nullptr ? *intOf(*value2) : 0;
+            if (per == 3) {
+                const PropValue* value3 = structure->find("Value3");
+                (*array)[base + 2] = value3 != nullptr && intOf(*value3) != nullptr ? *intOf(*value3) : 0;
             }
-            Widget* widget = layer->findWidget(widgetId);
-            if (widget == nullptr) {
-                logger()->warn("layer {}: unknown widget {}", a.layer, widgetId);
-                reportError(proto::Command::ErrWidgetUnknown, block.id);
-                break;
-            }
-            const ParamSpec* spec = lib().findById(widget->type, paramId);
-            if (spec == nullptr || !spec->runtime) {
-                logger()->warn("widget {} ({}): parameter {:#x} is not runtime-settable", widgetId, widget->type,
-                               paramId);
-                reportError(proto::Command::ErrParameterUnknown, block.id);
-                break;
-            }
-            if (!proto::typeMatches(spec->type, value)) {
-                logger()->warn("widget {}: parameter {} expects {}", widgetId, spec->name, paramName(spec->type));
-                reportError(proto::Command::ErrParameterTypeMismatch, block.id);
-                break;
-            }
-            if (options_.strictActivation && !layer->active) {
-                logger()->warn("layer {} is not active; parameter change refused", a.layer);
-                reportError(proto::Command::ErrLayerNotActive, block.id);
-                break;
-            }
-            if (const Prop* old = widget->find(spec->name); old != nullptr) {
-                logger()->debug("layer {} widget {}.{}: {} -> {}", a.layer, widgetId, spec->name, toString(old->value),
-                                toString(value));
-            } else {
-                logger()->debug("layer {} widget {}.{} = {}", a.layer, widgetId, spec->name, toString(value));
-            }
-            widget->set(spec->name, value);
-            ++stats.applied;
-            changed();
             break;
         }
         default:
-            logger()->warn("unused command {:#x}", block.id);
-            reportError(proto::Command::ErrUnusedCommand, block.id);
+            if (value1 != nullptr && !targets.empty()) {
+                if (const auto* i = intOf(*value1)) setInt(targets[0], *i);
+            }
             break;
         }
     }
-    if (structureError || !reader.valid()) {
-        logger()->warn("invalid command structure ({})", reader.error());
-        reportError(proto::Command::ErrInvalidCommandStructure, block.id);
+    for (Prop* target : targets) {
+        if (target != nullptr) target->raw = toString(target->value);
     }
-    // nothing to send back when every block was accepted
-    reply = stats.errors > 0 ? w.finish() : std::vector<std::byte>{};
-    if (stats.blocks > 0) {
-        logger()->info("message: {} block(s), {} applied, {} error(s)", stats.blocks, stats.applied, stats.errors);
-    }
-    return stats;
+    return true;
 }
 
-std::vector<std::byte> CdsRuntime::applyMessage(std::span<const std::byte> message)
+bool CdsRuntime::setParameters(const proto::LayerBlock& block, Layer& layer, std::span<const std::uint8_t> content,
+                               proto::MessageWriter& reply, ApplyStats& stats)
 {
-    std::vector<std::byte> reply;
-    applyMessage(message, reply);
-    return reply;
-}
-
-bool CdsRuntime::setParameter(Layer& /*layer*/, Widget& widget, std::string_view name,
-                              const PropValue& value, std::string* error)
-{
-    const ParamSpec* spec = lib().findParam(widget.type, name);
-    if (spec == nullptr) {
-        if (error != nullptr) *error = "unknown parameter '" + std::string(name) + "' for " + widget.type;
+    const WidgetCatalog& catalog = def_.widgets();
+    proto::Cursor cursor(content, reply.endian());
+    const auto widgetId = static_cast<WidgetId>(cursor.u16());
+    cursor.skip(2); // UnusedPad
+    Widget* widget = layer.findWidget(widgetId);
+    if (widget == nullptr) {
+        sendError(reply, block, proto::ErrSetAborted, "undefined widget " + std::to_string(widgetId));
+        ++stats.errors;
         return false;
     }
-    if (!spec->runtime) {
-        if (error != nullptr) *error = spec->name + " cannot be changed at runtime";
-        return false;
+    std::string error;
+    while (cursor.ok() && cursor.left() > 0) {
+        const auto paramId = cursor.u16();
+        const catalog::MessageDef* message = catalog.findMessage(widget->type, paramId);
+        if (message == nullptr) {
+            sendError(reply, block, proto::ErrSetAborted,
+                      "undefined parameter " + hex(paramId) + " for widget " + std::to_string(widgetId));
+            ++stats.errors;
+            return false;
+        }
+        std::vector<WireType> types;
+        for (std::size_t i = 0; i < message->partCount; ++i) {
+            WireType type = WireType::Long;
+            if (const catalog::ParamDef* def = catalog.findParamByArincId(widget->type, message->parts[i])) type = def->type;
+            types.push_back(type);
+        }
+        std::vector<PropValue> values;
+        if (!proto::readStructure(cursor, message->structure, types, values) || !cursor.ok()) {
+            sendError(reply, block, proto::ErrSetAborted, "truncated parameter " + hex(paramId));
+            ++stats.errors;
+            return false;
+        }
+        bool applied = false;
+        switch (message->structure) {
+        case ParamStructure::StringArray:
+        case ParamStructure::EntryArray:
+        case ParamStructure::EnableArray:
+        case ParamStructure::PictureArray:
+        case ParamStructure::ShortArray:
+        case ParamStructure::LongLongArray:
+        case ParamStructure::BoundaryArray: {
+            // an A661_STRING_ARRAY message of a scroll list / combo box is
+            // written by some UAs as the EntryList structure (index + string):
+            // apply the cells to the array properties
+            std::string arrayError;
+            applied = applyArray(*widget, *message, values, arrayError);
+            if (!applied) error = arrayError;
+            break;
+        }
+        case ParamStructure::AppData: {
+            const catalog::ParamDef* def = message->partCount > 0 ? catalog.findParamByArincId(widget->type, message->parts[0]) : nullptr;
+            Prop* target = def != nullptr ? widget->find(def->name) : nullptr;
+            if (target != nullptr && !values.empty()) {
+                target->value = values.front();
+                target->raw = toString(values.front());
+                applied = true;
+            }
+            break;
+        }
+        case ParamStructure::BufferOfParam:
+        case ParamStructure::BufferOfItems:
+        case ParamStructure::None:
+        case ParamStructure::Void:
+            applied = true; // accepted, not interpreted (map items)
+            break;
+        default:
+            for (std::size_t i = 0; i < message->partCount && i < values.size(); ++i) {
+                const catalog::ParamDef* def = catalog.findParamByArincId(widget->type, message->parts[i]);
+                if (def == nullptr) continue;
+                const PropValue normalized = coerceValue(*def, values[i]);
+                if (holds_alternative<std::monostate>(normalized)) {
+                    error = "value does not fit " + std::string(def->name);
+                    break;
+                }
+                if (def->maxLength != nullptr && *def->maxLength != '\0') {
+                    if (const auto* s = get_if<std::string>(&normalized)) {
+                        if (const std::int64_t max = widget->integer(def->maxLength, 0); max > 0 && static_cast<std::int64_t>(s->size()) > max) {
+                            error = "string longer than " + std::string(def->maxLength);
+                            break;
+                        }
+                    }
+                }
+                if (Prop* p = widget->find(def->name); p != nullptr) {
+                    p->value = normalized;
+                    p->raw = toDfText(*def, normalized);
+                } else {
+                    widget->props.push_back(Prop{def->name, toDfText(*def, normalized), normalized});
+                }
+                applied = true;
+            }
+            break;
+        }
+        if (!applied) {
+            sendError(reply, block, proto::ErrSetAborted,
+                      error.empty() ? "wrong value for parameter " + hex(paramId) : error);
+            ++stats.errors;
+            return false;
+        }
+        ++stats.applied;
+        std::string names;
+        for (std::size_t i = 0; i < message->partCount; ++i) {
+            if (!names.empty()) names += ",";
+            const catalog::ParamDef* def = catalog.findParamByArincId(widget->type, message->parts[i]);
+            names += def != nullptr ? def->name : message->parts[i];
+        }
+        std::string valueText;
+        for (const auto& value : values) {
+            if (!valueText.empty()) valueText += " ";
+            valueText += describe(value);
+        }
+        record(RuntimeTrace::Kind::Set, block, widgetId, paramId, names + " = " + valueText);
+        if (onParameterChanged) onParameterChanged(layer, *widget, names);
     }
-    const PropValue coerced = coerceValue(*spec, value);
-    if (std::holds_alternative<std::monostate>(coerced)) {
-        if (error != nullptr) *error = "value does not fit " + spec->name + " (" + std::string(paramName(spec->type)) + ")";
-        return false;
-    }
-    widget.set(spec->name, coerced);
     changed();
     return true;
 }
 
-bool CdsRuntime::setParameter(Layer& layer, Widget& widget, ParamId param, const PropValue& value, std::string* error)
+bool CdsRuntime::applyRequest(const proto::LayerBlock& block, Layer& layer, std::span<const std::uint8_t> content,
+                              proto::MessageWriter& reply, ApplyStats& stats)
 {
-    const ParamSpec* spec = lib().findById(widget.type, param);
-    if (spec == nullptr) {
-        if (error != nullptr) *error = "unknown parameter id for " + widget.type;
+    proto::Cursor cursor(content, reply.endian());
+    while (cursor.ok() && cursor.left() > 0) {
+        const auto requestId = cursor.u16();
+        switch (requestId) {
+        case proto::ReqLayerActive:
+            cursor.skip(2);
+            layer.active = true;
+            record(RuntimeTrace::Kind::Request, block, 0, requestId, "layer active");
+            pushLayerEvent(layer, proto::NoteLayerIsActive);
+            break;
+        case proto::ReqLayerInactive:
+            cursor.skip(2);
+            layer.active = false;
+            record(RuntimeTrace::Kind::Request, block, 0, requestId, "layer inactive");
+            pushLayerEvent(layer, proto::NoteLayerIsInactive);
+            break;
+        case proto::ReqLayerVisible:
+            cursor.skip(2);
+            layer.visible = true;
+            record(RuntimeTrace::Kind::Request, block, 0, requestId, "layer visible");
+            break;
+        case proto::ReqFocusOnWidget: {
+            const auto widgetId = static_cast<WidgetId>(cursor.u16());
+            if (focusWidget(layer.id, widgetId)) {
+                record(RuntimeTrace::Kind::Request, block, widgetId, requestId, "focus on widget");
+            } else {
+                sendError(reply, block, proto::ErrUaRequestAborted, "undefined widget for focus request");
+                ++stats.errors;
+                return false;
+            }
+            break;
+        }
+        case proto::ReqCursorOnWidget: {
+            const auto widgetId = static_cast<WidgetId>(cursor.u16());
+            cursor.skip(4); // OEM data
+            record(RuntimeTrace::Kind::Request, block, widgetId, requestId, "cursor on widget");
+            break;
+        }
+        default:
+            cursor.skip(cursor.left());
+            sendError(reply, block, proto::ErrUaRequestAborted, "invalid request " + hex(requestId));
+            ++stats.errors;
+            return false;
+        }
+        ++stats.applied;
+    }
+    changed();
+    return true;
+}
+
+std::vector<std::uint8_t> CdsRuntime::applyMessage(std::span<const std::uint8_t> message, ApplyStats& stats)
+{
+    stats = {};
+    // the byte order is a convention of the channel, but a UA may send the
+    // other one: recognise it from the block size (it stays small)
+    proto::Endian endian = options_.bigEndian ? proto::Endian::Big : proto::Endian::Little;
+    if (message.size() >= 8) {
+        bool malformedBig = false;
+        bool malformedLittle = false;
+        proto::MessageReader::blockSize(message, proto::Endian::Big, malformedBig);
+        if (malformedBig) {
+            proto::MessageReader::blockSize(message, proto::Endian::Little, malformedLittle);
+            if (!malformedLittle) endian = proto::Endian::Little;
+        }
+    }
+    proto::MessageReader reader(message, endian);
+    proto::MessageWriter reply(endian);
+    proto::LayerBlock block;
+    while (reader.next(block)) {
+        ++stats.blocks;
+        Layer* layer = def_.findLayer(block.layer);
+        if (layer == nullptr) {
+            record(RuntimeTrace::Kind::Error, block, 0, proto::ErrSetAborted,
+                   "undefined layer " + std::to_string(block.layer));
+            ++stats.errors;
+            continue;
+        }
+        layer->runtimeContext = block.context;
+        proto::Cursor cursor(block.commands, endian);
+        proto::CommandBlock command;
+        std::string error;
+        // error notifications of the block are collected apart: the reply
+        // only gets a layer block when there is something to report
+        proto::MessageWriter errors(endian);
+        while (proto::MessageReader::nextCommand(block, cursor, command, error)) {
+            switch (command.id) {
+            case proto::CmdSetParameter:
+                if (options_.strictActivation && !layer->active) {
+                    record(RuntimeTrace::Kind::Set, block, 0, command.id, "layer not active: parameters ignored");
+                    break;
+                }
+                setParameters(block, *layer, command.content, errors, stats);
+                break;
+            case proto::CmdUaRequest:
+                applyRequest(block, *layer, command.content, errors, stats);
+                break;
+            default:
+                sendError(errors, block, proto::ErrBadCommand, "unknown command " + hex(command.id));
+                ++stats.errors;
+                break;
+            }
+        }
+        if (!error.empty()) {
+            sendError(errors, block, proto::ErrBadCommand, error);
+            ++stats.errors;
+        }
+        if (!errors.empty()) {
+            reply.beginLayerBlock(block.layer, block.context);
+            reply.bytes(errors.finish());
+            reply.endLayerBlock();
+        }
+    }
+    // queued layer notifications join the reply
+    if (!notifications_.empty()) {
+        const auto pending = takeNotifications();
+        reply.bytes(pending);
+    }
+    return reply.finish();
+}
+
+std::vector<std::uint8_t> CdsRuntime::applyMessage(std::span<const std::uint8_t> message)
+{
+    ApplyStats stats;
+    return applyMessage(message, stats);
+}
+
+// --- direct API ----------------------------------------------------------------------
+
+bool CdsRuntime::setParameter(Layer& layer, Widget& widget, std::string_view paramName, const PropValue& value,
+                              std::string* error)
+{
+    const WidgetCatalog& catalog = def_.widgets();
+    const catalog::ParamDef* def = catalog.findParam(widget.type, paramName);
+    if (def == nullptr) {
+        if (error != nullptr) *error = "unknown parameter " + std::string(paramName) + " for " + widget.type;
         return false;
     }
-    return setParameter(layer, widget, spec->name, value, error);
+    const catalog::MessageDef* message = def->hexId != 0 ? catalog.findMessage(widget.type, def->hexId) : nullptr;
+    if (message == nullptr || !def->runtime) {
+        if (error != nullptr) *error = std::string(paramName) + " is not a run-time parameter";
+        return false;
+    }
+    const PropValue normalized = coerceValue(*def, value);
+    if (holds_alternative<std::monostate>(normalized)) {
+        if (error != nullptr) *error = "value does not fit " + std::string(paramName);
+        return false;
+    }
+    const PropValue part = normalized;
+    std::vector<catalog::WireType> types{def->type};
+    proto::MessageWriter writer(options_.bigEndian ? proto::Endian::Big : proto::Endian::Little);
+    writer.beginLayerBlock(static_cast<std::uint8_t>(layer.id), static_cast<std::uint16_t>(layer.runtimeContext));
+    writer.beginCommand(proto::CmdSetParameter);
+    writer.u16(static_cast<std::uint16_t>(widget.id));
+    writer.pad(2);
+    writer.u16(message->hexId);
+    if (!proto::writeStructure(writer, message->structure, types, std::span<const PropValue>(&part, 1))) {
+        if (error != nullptr) *error = "cannot encode " + std::string(paramName);
+        return false;
+    }
+    writer.endCommand();
+    writer.endLayerBlock();
+    const auto bytes = writer.finish();
+    ApplyStats stats;
+    applyMessage(bytes, stats);
+    if (stats.errors != 0) {
+        if (error != nullptr && !trace.empty()) *error = trace.back().text;
+        return false;
+    }
+    return true;
 }
 
-bool CdsRuntime::setLayerVisible(LayerId layerId, ContextId context, bool visible)
+bool CdsRuntime::setLayerVisible(LayerId layerId, bool visible)
 {
-    if (Layer* layer = def_.findLayer(layerId, context); layer != nullptr) {
-        layer->visible = visible;
-        changed();
+    Layer* layer = def_.findLayer(layerId);
+    if (layer == nullptr) return false;
+    layer->visible = visible;
+    changed();
+    return true;
+}
+
+bool CdsRuntime::setLayerActive(LayerId layerId, bool active)
+{
+    Layer* layer = def_.findLayer(layerId);
+    if (layer == nullptr) return false;
+    layer->active = active;
+    if (options_.layerNotifications) pushLayerEvent(*layer, active ? proto::NoteLayerIsActive : proto::NoteLayerIsInactive);
+    changed();
+    return true;
+}
+
+bool CdsRuntime::focusWidget(LayerId layerId, WidgetId widgetId)
+{
+    Layer* layer = def_.findLayer(layerId);
+    if (layer == nullptr) return false;
+    Widget* widget = layer->findWidget(widgetId);
+    if (widget == nullptr) return false;
+    layer->focusWidget = widgetId;
+    layer->walkWidgets([widgetId](Widget& w) {
+        w.focused = w.id == widgetId;
         return true;
-    }
-    return false;
-}
-
-bool CdsRuntime::setLayerActive(LayerId layerId, ContextId context, bool active)
-{
-    if (Layer* layer = def_.findLayer(layerId, context); layer != nullptr) {
-        layer->active = active;
-        changed();
-        return true;
-    }
-    return false;
-}
-
-// ---------------------------------------------------------------------------
-// events produced on the display
-// ---------------------------------------------------------------------------
-
-void CdsRuntime::pushWidgetEvent(const Layer& layer, const Widget& widget, std::string_view paramName)
-{
-    const ParamSpec* spec = lib().findParam(widget.type, paramName);
-    if (spec == nullptr) return;
-    const Prop* p = widget.find(spec->name);
-    if (p == nullptr) {
-        pushWidgetEvent(layer, widget, paramName, parseValue(*spec, spec->defaultValue, &def_.palette));
-        return;
-    }
-    pushWidgetEvent(layer, widget, paramName, p->value);
-}
-
-void CdsRuntime::appendNotification(const std::function<void(proto::MessageWriter&)>& fill)
-{
-    const proto::Endian endian = options_.bigEndian ? proto::Endian::Big : proto::Endian::Little;
-    proto::MessageWriter w(endian);
-    if (!notifications_.empty()) {
-        // keep the blocks queued so far (drop the old header, finish() writes a new one)
-        w.bytes(std::span<const std::byte>(notifications_).subspan(proto::headerSize));
-    }
-    fill(w);
-    notifications_ = w.finish();
-}
-
-void CdsRuntime::pushWidgetEvent(const Layer& layer, const Widget& widget, std::string_view paramName,
-                                 const PropValue& value)
-{
-    const ParamSpec* spec = lib().findParam(widget.type, paramName);
-    if (spec == nullptr) return;
-    appendNotification([&](proto::MessageWriter& w) {
-        w.beginBlock(static_cast<std::uint32_t>(proto::Command::NotifyWidgetEvent));
-        pushLayerAddress(w, layer, widget);
-        w.u16(spec->id);
-        w.u8(static_cast<std::uint8_t>(spec->type));
-        w.value(spec->type, value);
-        w.endBlock();
     });
-    logger()->info("event: layer {} widget {} ({}).{} = {}", layer.id, widget.id, widget.type, spec->name,
-                   toString(value));
+    changed();
+    return true;
+}
+
+// --- events -----------------------------------------------------------------------------
+
+void CdsRuntime::pushWidgetEvent(const Layer& layer, Widget& widget, ParamHexId eventId, std::span<const PropValue> values)
+{
+    const WidgetCatalog& catalog = def_.widgets();
+    const catalog::EventDef* event = catalog.findEvent(widget.type, eventId);
+    proto::MessageWriter writer(options_.bigEndian ? proto::Endian::Big : proto::Endian::Little);
+    writer.beginLayerBlock(static_cast<std::uint8_t>(layer.id), static_cast<std::uint16_t>(layer.runtimeContext));
+    appendEvent(writer, layer, widget, eventId, values);
+    writer.endLayerBlock();
+    const auto bytes = writer.finish();
+    notifications_.insert(notifications_.end(), bytes.begin(), bytes.end());
+    std::string text;
+    for (const auto& value : values) {
+        if (!text.empty()) text += " ";
+        text += describe(value);
+    }
+    RuntimeTrace entry;
+    entry.kind = RuntimeTrace::Kind::Event;
+    entry.layer = static_cast<std::uint8_t>(layer.id);
+    entry.context = static_cast<std::uint16_t>(layer.runtimeContext);
+    entry.widget = widget.id;
+    entry.id = eventId;
+    entry.text = (event != nullptr ? std::string(event->arincId) : hex(eventId)) + (text.empty() ? "" : " " + text);
+    trace.push_back(std::move(entry));
     if (onNotification) onNotification();
 }
 
-void CdsRuntime::pushLayerEvent(const Layer& layer, std::string_view eventName)
+void CdsRuntime::pushWidgetEvent(const Layer& layer, Widget& widget, std::string_view eventArincId)
 {
-    appendNotification([&](proto::MessageWriter& w) {
-        w.beginBlock(static_cast<std::uint32_t>(proto::Command::NotifyLayerEvent));
-        w.address(layer.id, layer.context);
-        w.string(eventName);
-        w.endBlock();
-    });
+    const WidgetCatalog& catalog = def_.widgets();
+    for (const catalog::EventDef* event : catalog.events(widget.type)) {
+        if (eventArincId == event->arincId) {
+            std::vector<PropValue> values;
+            const auto types = eventTypes(catalog, widget.type, *event);
+            for (std::size_t i = 0; i < event->paramCount; ++i) {
+                PropValue value = paramValue(widget, event->params[i], catalog);
+                if (holds_alternative<std::monostate>(value)) {
+                    value = types[i] == WireType::String ? PropValue(std::string{}) : PropValue(std::int64_t(0));
+                }
+                values.push_back(std::move(value));
+            }
+            pushWidgetEvent(layer, widget, event->hexId, values);
+            return;
+        }
+    }
+}
+
+void CdsRuntime::appendEvent(proto::MessageWriter& writer, const Layer& layer, const Widget& widget, ParamHexId eventId,
+                             std::span<const PropValue> values)
+{
+    const WidgetCatalog& catalog = def_.widgets();
+    const catalog::EventDef* event = catalog.findEvent(widget.type, eventId);
+    EventStructure structure = event != nullptr ? event->structure : EventStructure::Empty;
+    std::vector<WireType> types;
+    if (event != nullptr) types = eventTypes(catalog, widget.type, *event);
+    writer.beginCommand(proto::NotifyWidgetEvent);
+    writer.u16(static_cast<std::uint16_t>(widget.id));
+    writer.u16(0); // EventOrigin: OEM defined, not used
+    writer.u16(eventId);
+    const auto value = [&](std::size_t index) -> const PropValue& {
+        static const PropValue empty{};
+        return index < values.size() ? values[index] : empty;
+    };
+    switch (structure) {
+    case EventStructure::Empty:
+        writer.pad(2);
+        break;
+    case EventStructure::UChar:
+        writer.scalar(types.empty() ? WireType::UChar : types[0], value(0));
+        writer.pad(1);
+        break;
+    case EventStructure::UShort:
+        writer.scalar(types.empty() ? WireType::UShort : types[0], value(0));
+        break;
+    case EventStructure::UShort2:
+        writer.scalar(types.empty() ? WireType::UShort : types[0], value(0));
+        writer.scalar(types.size() < 2 ? WireType::UShort : types[1], value(1));
+        writer.pad(2);
+        break;
+    case EventStructure::ULong:
+        writer.pad(2);
+        writer.scalar(types.empty() ? WireType::ULong : types[0], value(0));
+        break;
+    case EventStructure::String:
+        writer.string(get_if<std::string>(&value(0)) != nullptr ? *get_if<std::string>(&value(0)) : describe(value(0)));
+        break;
+    case EventStructure::UShortArray: {
+        std::vector<std::int64_t> items;
+        if (const auto* array = get_if<std::vector<std::int64_t>>(&value(0))) items = *array;
+        else if (const auto* i = intOf(value(0))) items = {*i};
+        writer.u16(static_cast<std::uint16_t>(items.size()));
+        for (const auto item : items) writer.u16(static_cast<std::uint16_t>(item));
+        break;
+    }
+    case EventStructure::Coordinates:
+    case EventStructure::Synchronization:
+        writer.pad(2);
+        writer.scalar(WireType::Long, value(0));
+        writer.scalar(WireType::Long, value(1));
+        if (structure == EventStructure::Synchronization) {
+            writer.scalar(WireType::UChar, value(2));
+            writer.pad(3);
+        }
+        break;
+    case EventStructure::GestureSimple:
+    case EventStructure::GestureDouble:
+    case EventStructure::GestureDrag:
+    case EventStructure::GestureFlick:
+    case EventStructure::GestureDirFlick:
+    case EventStructure::CursorEntry: {
+        // gesture: state (uchar), pad, x, y [, x2, y2 ...]
+        const int extra = structure == EventStructure::GestureSimple ? 0 : structure == EventStructure::GestureFlick ? 3 : 1;
+        writer.scalar(WireType::UChar, value(0));
+        writer.pad(1);
+        writer.scalar(WireType::Long, value(1));
+        writer.scalar(WireType::Long, value(2));
+        for (int i = 0; i < extra; ++i) writer.scalar(WireType::Long, value(static_cast<std::size_t>(3 + i)));
+        break;
+    }
+    }
+    writer.endCommand();
+}
+
+void CdsRuntime::pushLayerEvent(const Layer& layer, std::uint16_t noteId)
+{
+    proto::MessageWriter writer(options_.bigEndian ? proto::Endian::Big : proto::Endian::Little);
+    writer.beginLayerBlock(static_cast<std::uint8_t>(layer.id), static_cast<std::uint16_t>(layer.runtimeContext));
+    writer.beginCommand(proto::NotifyLayerEvent);
+    writer.u16(noteId);
+    if (noteId == proto::NoteCyclicActivation) {
+        writer.pad(2);
+        writer.u32(0);
+        writer.u32(0);
+    } else {
+        writer.pad(2);
+    }
+    writer.endCommand();
+    writer.endLayerBlock();
+    const auto bytes = writer.finish();
+    notifications_.insert(notifications_.end(), bytes.begin(), bytes.end());
+    RuntimeTrace entry;
+    entry.kind = RuntimeTrace::Kind::Note;
+    entry.layer = static_cast<std::uint8_t>(layer.id);
+    entry.context = static_cast<std::uint16_t>(layer.runtimeContext);
+    entry.id = noteId;
+    entry.text = std::string(proto::noteName(noteId));
+    trace.push_back(std::move(entry));
     if (onNotification) onNotification();
 }
 
-std::vector<std::byte> CdsRuntime::takeNotifications()
+std::vector<std::uint8_t> CdsRuntime::takeNotifications()
 {
-    std::vector<std::byte> out;
+    std::vector<std::uint8_t> out;
     out.swap(notifications_);
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// user interaction
-// ---------------------------------------------------------------------------
+// --- interaction -----------------------------------------------------------------------
 
-void CdsRuntime::toggle(Layer& layer, Widget& widget)
+bool contains(const Widget& widget, double x, double y)
 {
-    const bool state = !widget.boolean("A661_STATE", false);
-    widget.set("A661_STATE", PropValue(state));
-    changed();
-    pushWidgetEvent(layer, widget, "A661_STATE", PropValue(state));
-}
-
-void CdsRuntime::dragValue(Layer& layer, Widget& widget, double x, double y)
-{
-    const Extent s = effectiveExtent(widget);
-    const double min = static_cast<double>(widget.integer("A661_MIN_VALUE", 0));
-    const double max = static_cast<double>(widget.integer("A661_MAX_VALUE", 10000));
-    const bool vertical = widget.integer("A661_ORIENTATION", 0) == 1;
-    const double pos = vertical ? y - static_cast<double>(widget.posY()) : x - static_cast<double>(widget.posX());
-    const double len = static_cast<double>(vertical ? s.h : s.w);
-    double ratio = len > 0 ? pos / len : 0.0;
-    ratio = std::clamp(ratio, 0.0, 1.0);
-    const auto value = static_cast<std::int64_t>(std::llround(min + ratio * (max - min)));
-    if (value == widget.integer("A661_VALUE", 0)) return;
-    widget.set("A661_VALUE", PropValue(value));
-    changed();
-    pushWidgetEvent(layer, widget, "A661_VALUE", PropValue(value));
-}
-
-void CdsRuntime::commitText(Layer& layer, Widget& widget, std::string_view text)
-{
-    std::string value(text);
-    if (const auto maxLen = static_cast<std::size_t>(widget.integer("MaxStringLength", 0)); maxLen > 0) {
-        if (value.size() > maxLen) value.resize(maxLen);
+    const Extent extent = effectiveExtent(widget);
+    double left = static_cast<double>(widget.posX());
+    double top = static_cast<double>(widget.posY());
+    if (widget.type.starts_with("A661_GP_") && widget.find("PosXStart") != nullptr) {
+        left = static_cast<double>(widget.integer("PosXStart", 0));
+        top = static_cast<double>(widget.integer("PosYStart", 0));
     }
-    if (value == widget.text("A661_VALUE")) return;
-    widget.set("A661_VALUE", PropValue(value));
-    changed();
-    pushWidgetEvent(layer, widget, "A661_VALUE", PropValue(value));
+    return x >= left && y >= top && x < left + static_cast<double>(extent.w) && y < top + static_cast<double>(extent.h);
 }
 
-void CdsRuntime::selectEntry(Layer& layer, Widget& widget, int entry)
+const Widget* hitTest(const Layer& layer, double x, double y)
 {
-    const auto count = static_cast<int>(splitList(widget.text("Entries")).size());
-    const auto selected = static_cast<std::int64_t>(std::clamp(entry, 0, std::max(count - 1, 0)));
-    if (selected == widget.integer("SelectedEntry", 0)) return;
-    widget.set("SelectedEntry", PropValue(selected));
-    changed();
-    pushWidgetEvent(layer, widget, "SelectedEntry", PropValue(selected));
+    const Widget* best = nullptr;
+    for (const auto& widget : layer.widgets) {
+        widget.walk([&](const Widget& w) {
+            if (!w.effectivelyVisible() || !w.isEnabled()) return false;
+            if (contains(w, x, y)) {
+                best = &w;
+                return false;
+            }
+            return true;
+        });
+    }
+    return best;
+}
+
+Widget* hitTest(Layer& layer, double x, double y)
+{
+    return const_cast<Widget*>(hitTest(static_cast<const Layer&>(layer), x, y));
 }
 
 void CdsRuntime::handlePointer(Layer& layer, Widget& widget, PointerAction action, double x, double y)
 {
-    if (!widget.isEnabled()) {
-        return;
-    }
-    const bool isDown = action == PointerAction::Down;
-    const bool isUp = action == PointerAction::Up;
-    if (widget.type == "A661_PUSH_BUTTON") {
-        if (isDown) {
-            pressedLayers_.insert(layer.id);
-            pressed_.insert(widget.id);
-            pushWidgetEvent(layer, widget, "A661_EVENT", PropValue(std::int64_t{1}));
-            changed();
-        } else if (isUp && pressed_.contains(widget.id)) {
-            pressed_.erase(widget.id);
-            pushWidgetEvent(layer, widget, "A661_EVENT", PropValue(std::int64_t{2}));
-            changed();
+    const bool button = widget.type == "A661_PUSH_BUTTON" || widget.type == "A661_PICTURE_PUSH_BUTTON" ||
+                        widget.type == "A661_ACTIVE_AREA";
+    if (button) {
+        if (action == PointerAction::Down) {
+            widget.pressed = true;
+            pressed_.push_back(widget.id);
+        } else if (action == PointerAction::Up && widget.pressed) {
+            widget.pressed = false;
+            std::erase(pressed_, widget.id);
+            pushWidgetEvent(layer, const_cast<Widget&>(widget), "A661_EVT_SELECTION");
         }
+        changed();
         return;
     }
-    if (widget.type == "A661_TOGGLE_BUTTON" || widget.type == "A661_CHECK_BOX") {
-        if (isDown) {
-            pressedLayers_.insert(layer.id);
-            pressed_.insert(widget.id);
-            changed();
-        } else if (isUp && pressed_.contains(widget.id)) {
-            pressed_.erase(widget.id);
-            toggle(layer, widget);
-        }
+    if (isButtonLike(widget) && (action == PointerAction::Down || action == PointerAction::Up)) {
+        if (action == PointerAction::Down) toggle(layer, widget);
         return;
     }
-    if (widget.type == "A661_RADIO_BUTTON") {
-        if (isDown) {
-            pressed_.insert(widget.id);
-            changed();
-        } else if (isUp && pressed_.contains(widget.id)) {
-            pressed_.erase(widget.id);
-            const bool state = !widget.boolean("A661_STATE", false);
-            // switching on a radio button switches its siblings off
-            if (state && widget.parent != nullptr) {
-                for (auto& top : layer.widgets) {
-                    if (Widget* container = findContainer(top, widget.parent); container != nullptr) {
-                        for (auto& sibling : container->children) {
-                            if (sibling.id != widget.id && sibling.type == "A661_RADIO_BUTTON"
-                                && sibling.boolean("A661_STATE", false)) {
-                                sibling.set("A661_STATE", PropValue(false));
-                            }
-                        }
-                    }
-                }
-            }
-            widget.set("A661_STATE", PropValue(state));
-            changed();
-            pushWidgetEvent(layer, widget, "A661_STATE", PropValue(state));
-        }
+    if ((widget.type == "A661_SLIDER" || widget.type == "A661_SCROLL_LIST") && action == PointerAction::Move) {
+        dragValue(layer, widget, x, y);
+    }
+}
+
+void CdsRuntime::toggle(Layer& layer, Widget& widget)
+{
+    const auto flip = [&](const char* name, std::int64_t selected, std::int64_t unselected, const char* event) {
+        const bool state = widget.integer(name, 0) != 0;
+        widget.set(name, PropValue(state ? unselected : selected), def_.widgets());
+        pushWidgetEvent(layer, widget, event);
+        changed();
+    };
+    if (widget.type == "A661_TOGGLE_BUTTON" || widget.type == "A661_PICTURE_TOGGLE_BUTTON") {
+        flip("InnerState", 1, 0, "A661_EVT_STATE_CHANGE");
+    } else if (widget.type == "A661_CHECK_BUTTON") {
+        flip("CheckButtonState", 1, 0, "A661_EVT_STATE_CHANGE");
+    } else if (widget.type == "A661_MULTI_STATE_BUTTON") {
+        const std::int64_t count = widget.integer("NumberOfStates", 2);
+        const std::int64_t next = (widget.integer("ButtonState", 0) + 1) % std::max<std::int64_t>(count, 1);
+        widget.set("ButtonState", PropValue(next), def_.widgets());
+        pushWidgetEvent(layer, widget, "A661_EVT_STATE_CHANGE");
+        changed();
+    }
+}
+
+void CdsRuntime::dragValue(Layer& layer, Widget& widget, double x, double y)
+{
+    if (widget.type != "A661_SLIDER") return;
+    const Extent extent = effectiveExtent(widget);
+    const double minimum = widget.real("MinValue", 0.0);
+    const double maximum = widget.real("MaxValue", 100.0);
+    double ratio = 0.0;
+    if (widget.integer("Orientation", 0) == 0 || widget.text("Orientation") == "A661_LEFT_TO_RIGHT") {
+        ratio = extent.w > 0 ? (x - static_cast<double>(widget.posX())) / static_cast<double>(extent.w) : 0.0;
+    } else {
+        ratio = extent.h > 0 ? (y - static_cast<double>(widget.posY())) / static_cast<double>(extent.h) : 0.0;
+    }
+    ratio = std::clamp(ratio, 0.0, 1.0);
+    widget.set("Value", PropValue(minimum + ratio * (maximum - minimum)), def_.widgets());
+    pushWidgetEvent(layer, widget, "A661_EVT_VALUE_CHANGE");
+    changed();
+}
+
+void CdsRuntime::commitText(Layer& layer, Widget& widget, std::string_view text)
+{
+    if (widget.type == "A661_EDIT_BOX_TEXT" || widget.type == "A661_EDIT_BOX_MASKED" || widget.type == "A661_EDIT_BOX_MULTILINE") {
+        widget.set("LabelString", PropValue(std::string(text)), def_.widgets());
+    } else if (widget.type == "A661_EDIT_BOX_NUMERIC" || widget.type == "A661_EDIT_BOX_NUMERIC_BCD") {
+        if (auto value = parseReal(text)) widget.set("Value", PropValue(*value), def_.widgets());
+        widget.set("LabelString", PropValue(std::string(text)), def_.widgets());
+    } else if (widget.type == "A661_COMBO_BOX_EDIT") {
+        widget.set("LabelString", PropValue(std::string(text)), def_.widgets());
+    } else {
         return;
     }
-    if (widget.type == "A661_SLIDER" || widget.type == "A661_SCROLL_BAR") {
-        if (isDown || action == PointerAction::Enter) {
-            dragValue(layer, widget, x, y);
-        }
-        return;
-    }
-    // edit boxes and combo boxes are edited through commitText()/selectEntry()
+    pushWidgetEvent(layer, widget, "A661_EVT_STRING_CONFIRMED");
+    changed();
+}
+
+void CdsRuntime::selectEntry(Layer& layer, Widget& widget, int entry)
+{
+    if (widget.type != "A661_COMBO_BOX" && widget.type != "A661_COMBO_BOX_EDIT" && widget.type != "A661_SCROLL_LIST") return;
+    widget.set("SelectedEntry", PropValue(static_cast<std::int64_t>(entry)), def_.widgets());
+    pushWidgetEvent(layer, widget, "A661_EVT_SEL_ENTRY_CHANGE");
+    changed();
 }
 
 bool CdsRuntime::isPressed(const Layer& layer, WidgetId widget) const
 {
-    return pressedLayers_.contains(layer.id) && pressed_.contains(widget);
+    return std::find(pressed_.begin(), pressed_.end(), widget) != pressed_.end();
 }
 
 } // namespace arinc661

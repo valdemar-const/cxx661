@@ -1,0 +1,60 @@
+<cockpit appliID="1" layerID="10">
+   <DFFiles>
+      <df path="windowLayoutsLayers.xml" />
+   </DFFiles>
+   <geometry>
+      <geom name="WindowFull" width="15000" height="10000"/>
+      <geom name="Window1" width="10000" height="10000"/>      
+      <geom name="Window2" width="5000" height="10000" />  
+      <geom name="Window3" width="10000" height="5000" />      
+      <geom name="Window4" width="10000" height="5000" />       
+   </geometry>
+   <windowTypes>
+      <windowType name="Window1" geometry="Window1" defaultLayout="childLayout1">
+         <typeRef type="childLayout1"/>      
+         <typeRef type="childLayout2"/>   
+      </windowType>  
+      <windowType name="Window1Child" geometry="Window1">
+         <layer name="Layer3" layerID="3"/>   
+      </windowType>        
+      <windowType name="Window2" geometry="Window2" >
+         <layer name="Layer4" layerID="4"/>   
+      </windowType> 
+      <windowType name="Window3" geometry="Window3">
+         <layer name="Layer1" layerID="1"/>   
+      </windowType>  
+      <windowType name="Window4" geometry="Window4">
+         <layer name="Layer2" layerID="2"/>   
+      </windowType>           
+      <windowType name="WindowFull" geometry="WindowFull">
+         <layer name="Layer5" layerID="5"/>   
+      </windowType>                   
+   </windowTypes>   
+   <layoutTypes>  
+      <layoutType name="layout1">
+         <windowTypeRef name="Window1" type="Window1" />
+         <windowTypeRef name="Window2" type="Window2" x="10000" y="0"/> 
+      </layoutType>
+      <layoutType name="layout2">
+         <windowTypeRef name="WindowFull" type="WindowFull"/> 
+      </layoutType> 
+      <layoutType name="childLayout1">
+         <windowTypeRef name="Window3" type="Window3" /> 
+         <windowTypeRef name="Window4" type="Window4" x="0" y="5000"/> 
+      </layoutType> 
+      <layoutType name="childLayout2">
+         <windowTypeRef name="Window1Child" type="Window1Child"/> 
+      </layoutType>                
+   </layoutTypes>   
+   <displayTypes>
+      <displayType name="display" width="15000" height="10000" defaultLayout="layout1">
+         <typeRef type="layout1"/>
+         <typeRef type="layout2"/>
+      </displayType>
+   </displayTypes>   
+   <configs border="255,255,255" borderWidth="3">
+      <display id="1" name="display">
+         <typeRef type="display"/>  
+      </display>
+   </configs>
+</cockpit>

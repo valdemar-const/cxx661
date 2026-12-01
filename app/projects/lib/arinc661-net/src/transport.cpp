@@ -94,7 +94,10 @@ bool Transport::dispatchFrames(Bytes& buffer, const Peer& from) const
 {
     while (true) {
         bool malformed = false;
-        const std::size_t len = proto::messageLength(buffer, malformed);
+        const auto endian = config_.bigEndian ? proto::Endian::Big : proto::Endian::Little;
+        const std::size_t len = proto::MessageReader::blockSize(
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(buffer.data()), buffer.size()), endian,
+            malformed);
         if (malformed) {
             reportError("malformed message from " + from.toString() + " (connection dropped)");
             return false;
@@ -135,7 +138,7 @@ TcpServerTransport::~TcpServerTransport()
 
 std::string TcpServerTransport::describe() const
 {
-    return "tcp://" + config_.host + ":" + std::to_string(config_.port);
+    return "tcp://" + config_.host + ":" + std::to_string(config_.inputPort);
 }
 
 bool TcpServerTransport::start(std::string& error)
@@ -146,7 +149,7 @@ bool TcpServerTransport::start(std::string& error)
         asio::ip::address address = asio::ip::make_address(bindHost, ec);
         if (ec) {
             // not a literal address: resolve it, fall back to every interface
-            if (auto results = resolve<tcp>(io_, bindHost, config_.port, error)) {
+            if (auto results = resolve<tcp>(io_, bindHost, config_.inputPort, error)) {
                 address = results->begin()->endpoint().address();
             } else {
                 address = asio::ip::address_v4::any();
@@ -155,7 +158,7 @@ bool TcpServerTransport::start(std::string& error)
         acceptor_ = std::make_unique<tcp::acceptor>(io_);
         acceptor_->open(tcp::v4());
         acceptor_->set_option(tcp::acceptor::reuse_address(true));
-        acceptor_->bind(tcp::endpoint(address, config_.port), ec);
+        acceptor_->bind(tcp::endpoint(address, config_.inputPort), ec);
         if (ec) {
             error = "cannot listen on " + describe() + ": " + ec.message();
             acceptor_.reset();
@@ -330,7 +333,7 @@ UdpTransport::~UdpTransport()
 
 std::string UdpTransport::describe() const
 {
-    return "udp://" + config_.host + ":" + std::to_string(config_.port) + " (local port "
+    return "udp://" + config_.host + ":" + std::to_string(config_.inputPort) + " (local port "
            + std::to_string(bindPort_) + ")";
 }
 
@@ -436,12 +439,12 @@ TcpClientTransport::~TcpClientTransport()
 
 std::string TcpClientTransport::describe() const
 {
-    return "tcp://" + config_.host + ":" + std::to_string(config_.port);
+    return "tcp://" + config_.host + ":" + std::to_string(config_.inputPort);
 }
 
 bool TcpClientTransport::start(std::string& error)
 {
-    auto results = resolve<tcp>(io_, config_.host, config_.port, error);
+    auto results = resolve<tcp>(io_, config_.host, config_.inputPort, error);
     if (!results) {
         return false;
     }
@@ -489,7 +492,7 @@ void TcpClientTransport::read()
             return;
         }
         buffer_.insert(buffer_.end(), rx_.begin(), rx_.begin() + static_cast<std::ptrdiff_t>(n));
-        if (!dispatchFrames(buffer_, Peer{config_.host, config_.port})) {
+        if (!dispatchFrames(buffer_, Peer{config_.host, config_.inputPort})) {
             fail("malformed message from the CDS");
             return;
         }
@@ -541,7 +544,7 @@ std::size_t TcpClientTransport::peerCount() const
 std::unique_ptr<Transport> makeServerTransport(const NetworkConfig& config)
 {
     if (config.protocol == TransportProtocol::Udp) {
-        return std::make_unique<UdpTransport>(config, config.port, config.outputPort);
+        return std::make_unique<UdpTransport>(config, config.inputPort, config.outputPort);
     }
     return std::make_unique<TcpServerTransport>(config);
 }
@@ -549,7 +552,7 @@ std::unique_ptr<Transport> makeServerTransport(const NetworkConfig& config)
 std::unique_ptr<Transport> makeClientTransport(const NetworkConfig& config)
 {
     if (config.protocol == TransportProtocol::Udp) {
-        return std::make_unique<UdpTransport>(config, config.outputPort, config.port);
+        return std::make_unique<UdpTransport>(config, config.outputPort, config.inputPort);
     }
     return std::make_unique<TcpClientTransport>(config);
 }

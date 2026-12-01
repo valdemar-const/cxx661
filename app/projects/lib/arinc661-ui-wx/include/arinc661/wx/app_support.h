@@ -23,6 +23,8 @@ struct ARINC661_UI_WX_API StartupOptions {
     std::filesystem::path screenshot;
     /// `--config <file>` or the first free argument.
     std::filesystem::path config;
+    /// `--file <file>`: a Definition File to open (editor).
+    std::filesystem::path openFile;
     /// Number of frames drawn before the screenshot is taken (default 120).
     int screenshotFrames{120};
     /// Message shown in a dialog before anything else (bad arguments).
@@ -66,6 +68,13 @@ ARINC661_UI_WX_API void prepareNonActivating(wxFrame* frame);
 /// windows (a covered window still draws there; elsewhere it may stop).
 ARINC661_UI_WX_API void lowerBehindOthers(wxWindow* window);
 
+/// Rectangle of the native window on the display (decorations included where
+/// the platform has them).
+[[nodiscard]] ARINC661_UI_WX_API wxRect nativeWindowRect(wxWindow* window);
+/// Picture of a window and its widgets, drawn off screen by the platform
+/// (independent of what the display shows); an empty image where the platform
+/// cannot do it.
+[[nodiscard]] ARINC661_UI_WX_API wxImage renderWindowOffScreen(wxWindow* window);
 /// Saves the client area picture of a wxGLCanvas (OpenGL read-back) as PNG.
 class LayerCanvas;
 ARINC661_UI_WX_API bool saveCanvasPicture(LayerCanvas& canvas, const std::filesystem::path& file);

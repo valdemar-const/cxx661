@@ -1,13 +1,17 @@
-// Basic value types shared by the whole toolkit: identifiers, colours, the
-// property value variant and its conversions.
+// Basic value types shared by the whole toolkit: identifiers, colours and
+// the property value type (what a widget parameter holds) with its text
+// conversions.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <compare>
+#include <concepts>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -20,8 +24,9 @@ using WidgetId = std::uint32_t;
 using ContextId = std::uint32_t;
 using AppliId = std::uint32_t;
 using SymbolId = std::uint32_t;
-/// Runtime parameter identifier as used in the UA <-> CDS protocol.
-using ParamId = std::uint16_t;
+using PictureId = std::uint32_t;
+/// Run-time parameter identifier (16 bit) of the UA <-> CDS protocol.
+using ParamHexId = std::uint16_t;
 
 /// RGBA colour, 8 bits per channel. ARINC 661 colours are opaque by nature;
 /// the alpha channel only matters for pictures and anti-aliased text.
@@ -40,32 +45,9 @@ struct ARINC661_CORE_API Color {
         return {static_cast<float>(r) / 255.0F, static_cast<float>(g) / 255.0F,
                 static_cast<float>(b) / 255.0F, static_cast<float>(a) / 255.0F};
     }
-    /// Channels as floats 0..1: {r, g, b}
-    [[nodiscard]] constexpr std::array<float, 3> rgb() const
-    {
-        return {static_cast<float>(r) / 255.0F, static_cast<float>(g) / 255.0F,
-                static_cast<float>(b) / 255.0F};
-    }
 
-    /// Packs the colour as 0xAARRGGBB (the wire representation).
-    [[nodiscard]] constexpr std::uint32_t toArgb() const
-    {
-        return (static_cast<std::uint32_t>(a) << 24U) | (static_cast<std::uint32_t>(r) << 16U)
-               | (static_cast<std::uint32_t>(g) << 8U) | static_cast<std::uint32_t>(b);
-    }
-
-    static constexpr Color fromArgb(std::uint32_t argb)
-    {
-        return Color{static_cast<std::uint8_t>((argb >> 16U) & 0xFFU),
-                     static_cast<std::uint8_t>((argb >> 8U) & 0xFFU),
-                     static_cast<std::uint8_t>(argb & 0xFFU),
-                     static_cast<std::uint8_t>((argb >> 24U) & 0xFFU)};
-    }
-
-    /// Parses the textual colour forms accepted in Definition Files:
-    /// "white", "black", "red", "green", "blue", "yellow", "cyan", "magenta",
-    /// "grey"/"gray", "orange", "brown", "purple", "pink", "lightgrey",
-    /// "darkgrey", "#RRGGBB", "#AARRGGBB", "0xRRGGBB" and "A661_COLOR_..." names.
+    /// Parses the textual colour forms used in graphics configuration files
+    /// and in ARINC 661 sample files: "#RRGGBB", "0xRRGGBB", "r,g,b".
     static std::optional<Color> parse(std::string_view text);
 
     /// "#RRGGBB" (or "#AARRGGBB" when not opaque).
@@ -83,13 +65,127 @@ struct ARINC661_CORE_API Color {
     static const Color transparent;
 };
 
-/// The 16 colours of the ARINC 661 default colour table (index 0..15).
-[[nodiscard]] ARINC661_CORE_API const std::vector<Color>& defaultPalette();
+class PropValue;
+
+/// Named fields of a structure parameter (DefaultStyleText of a scroll list,
+/// the entries of a BufferFormat ...).
+struct StructValue {
+    std::vector<std::pair<std::string, PropValue>> fields;
+    [[nodiscard]] const PropValue* find(std::string_view name) const;
+};
 
 /// A value of a widget parameter: as parsed from a Definition File or as
-/// received over the protocol. Integers keep their width in the library's
-/// parameter specification; the variant holds the signed 64-bit form.
-using PropValue = std::variant<std::monostate, bool, std::int64_t, double, std::string, Color>;
+/// received over the protocol. Integers keep the signed 64-bit form of
+/// their wire type; arrays carry their element values flat.
+///
+/// Use the member accessors (`value.get_if<T>()`, `value.holds<T>()`) or the
+/// free `arinc661::get_if<T>(&value)` / `holds_alternative<T>(value)`.
+class ARINC661_CORE_API PropValue {
+public:
+    using Variant = std::variant<std::monostate, bool, std::int64_t, double, std::string,
+                                 std::vector<std::int64_t>, std::vector<double>, std::vector<std::string>,
+                                 StructValue, std::vector<StructValue>, std::vector<std::uint8_t>>;
+
+    PropValue() = default;
+    PropValue(const PropValue&) = default;
+    PropValue(PropValue&&) noexcept = default;
+    PropValue& operator=(const PropValue&) = default;
+    PropValue& operator=(PropValue&&) noexcept = default;
+
+    template<class T>
+        requires(!std::same_as<std::remove_cvref_t<T>, PropValue> &&
+                 std::is_constructible_v<Variant, T&&>)
+    PropValue(T&& value) : variant_(std::forward<T>(value)) // NOLINT(google-explicit-constructor)
+    {
+    }
+    // the narrow integer types of C++ would be ambiguous between bool and int64
+    PropValue(int value) : variant_(static_cast<std::int64_t>(value)) {}
+    PropValue(unsigned value) : variant_(static_cast<std::int64_t>(value)) {}
+    PropValue(float value) : variant_(static_cast<double>(value)) {}
+
+    template<class T>
+        requires(!std::same_as<std::remove_cvref_t<T>, PropValue>)
+    PropValue& operator=(T&& value)
+    {
+        variant_ = Variant(std::forward<T>(value));
+        return *this;
+    }
+    PropValue& operator=(int value)
+    {
+        variant_ = static_cast<std::int64_t>(value);
+        return *this;
+    }
+
+    [[nodiscard]] std::size_t index() const { return variant_.index(); }
+    [[nodiscard]] bool empty() const { return std::holds_alternative<std::monostate>(variant_); }
+
+    template<class T>
+    [[nodiscard]] const T* get_if() const
+    {
+        return std::get_if<T>(&variant_);
+    }
+    template<class T>
+    [[nodiscard]] T* get_if()
+    {
+        return std::get_if<T>(&variant_);
+    }
+    template<class T>
+    [[nodiscard]] bool holds() const
+    {
+        return std::holds_alternative<T>(variant_);
+    }
+    template<class T>
+    [[nodiscard]] const T& get() const
+    {
+        return std::get<T>(variant_);
+    }
+
+    [[nodiscard]] const Variant& raw() const { return variant_; }
+    [[nodiscard]] bool operator==(const PropValue&) const = default;
+
+private:
+    Variant variant_;
+};
+
+[[nodiscard]] inline bool operator==(const StructValue& a, const StructValue& b)
+{
+    return a.fields == b.fields;
+}
+
+inline const PropValue* StructValue::find(std::string_view name) const
+{
+    for (const auto& [fieldName, value] : fields) {
+        if (fieldName == name) return &value;
+    }
+    return nullptr;
+}
+
+/// std::get_if / std::get / std::holds_alternative for PropValue (found by ADL).
+template<class T>
+[[nodiscard]] const T* get_if(const PropValue* value)
+{
+    return value->get_if<T>();
+}
+template<class T>
+[[nodiscard]] T* get_if(PropValue* value)
+{
+    return value->get_if<T>();
+}
+template<class T>
+[[nodiscard]] const T* get_if(const PropValue& value)
+{
+    return value.get_if<T>();
+}
+template<class T>
+[[nodiscard]] const T& get(const PropValue& value)
+{
+    return value.get<T>();
+}
+template<class T>
+[[nodiscard]] bool holds_alternative(const PropValue& value)
+{
+    return value.holds<T>();
+}
 
 /// Canonical text of a value, as it is written back into a Definition File.
 [[nodiscard]] ARINC661_CORE_API std::string toString(const PropValue& value);
@@ -97,8 +193,7 @@ using PropValue = std::variant<std::monostate, bool, std::int64_t, double, std::
 /// Case-insensitive comparison helpers for ARINC enumerators.
 [[nodiscard]] ARINC661_CORE_API bool iequals(std::string_view a, std::string_view b);
 [[nodiscard]] ARINC661_CORE_API std::string toLower(std::string_view text);
-/// Removes leading/trailing blanks (and the "_ANDROID_" oddities that appear
-/// in hand-edited files).
+/// Removes leading/trailing blanks.
 [[nodiscard]] ARINC661_CORE_API std::string_view trim(std::string_view text);
 
 /// "A661_TRUE"/"A661_FALSE"/"true"/"false"/"1"/"0"/"yes"/"no".
@@ -106,7 +201,12 @@ using PropValue = std::variant<std::monostate, bool, std::int64_t, double, std::
 [[nodiscard]] ARINC661_CORE_API std::optional<std::int64_t> parseInteger(std::string_view text);
 [[nodiscard]] ARINC661_CORE_API std::optional<double> parseReal(std::string_view text);
 
-/// Splits "a|b|c" on the separator, trimming each element.
-[[nodiscard]] ARINC661_CORE_API std::vector<std::string> splitList(std::string_view text, char separator = '|');
+/// Splits "a,b,c" / "a|b|c" on the separator, trimming each element.
+[[nodiscard]] ARINC661_CORE_API std::vector<std::string> splitList(std::string_view text, char separator);
+
+/// Hexadecimal text "0xB180" of a run-time identifier.
+[[nodiscard]] ARINC661_CORE_API std::string hex(std::uint64_t value, int digits = 4);
+/// Hexadecimal dump of bytes ("CA 02 00 0C ..."), `perLine` bytes per line.
+[[nodiscard]] ARINC661_CORE_API std::string hexDump(std::span<const std::uint8_t> bytes, int perLine = 16);
 
 } // namespace arinc661

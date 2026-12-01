@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<maps date="25 juil. 2011 00:14:59">
+  <layer id="1" name="Default" >
+    <mapItemList id="4" name="mapVertItemlist" clearFlag="false" >
+      <mapItem index="1" type="A661_LINE_START" >
+        <attr name="Y" value="0.0" />
+        <attr name="X" value="0.0" />
+      </mapItem>
+      <mapItem index="2" type="A661_LINE_SEGMENT" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="Y" value="500.0" />
+        <attr name="X" value="50.0" />
+      </mapItem>
+      <mapItem index="3" type="A661_SYMBOL_GENERIC" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="SymbolType" value="0" />
+        <attr name="Y" value="500.0" />
+        <attr name="X" value="50.0" />
+        <attr name="RelativePosition" value="A661_FALSE" />
+      </mapItem>
+    </mapItemList>
+    <mapItemList id="7" name="mapVertItemlist_1" clearFlag="false" >
+      <mapItem index="1" type="A661_LINE_START" >
+        <attr name="Y" value="0.0" />
+        <attr name="X" value="0.0" />
+      </mapItem>
+      <mapItem index="2" type="A661_LINE_SEGMENT" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="Y" value="500.0" />
+        <attr name="X" value="50.0" />
+      </mapItem>
+      <mapItem index="3" type="A661_SYMBOL_GENERIC" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="SymbolType" value="0" />
+        <attr name="Y" value="500.0" />
+        <attr name="X" value="50.0" />
+        <attr name="RelativePosition" value="A661_FALSE" />
+      </mapItem>
+    </mapItemList>
+  </layer>
+</maps>

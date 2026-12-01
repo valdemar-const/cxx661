@@ -1,0 +1,15 @@
+{
+  "id": "unk_6c4f2c88bb69e85e",
+  "revision": 2,
+  "question": "How large is a display window of the reference server (windowManager=windows) on screen?",
+  "severity": "low",
+  "domain": "layout",
+  "status": "resolved",
+  "probes": [
+    "SwingServerDisplay.java / SwingCockpitWindowManager.java: the pixel size computed from the display width/height",
+    "A picture of the original server with config/arincWindowClient1.properties"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Estimated from the read of SwingServerDisplay/SwingCockpitWindowManager by the helper: the display frame size = display width/height with 10000 units = 100 mm = 378 px at 96 dpi (server.zoomfactor multiplies). The port uses 378 px per 10000 units; not checked against a picture of the original."
+}

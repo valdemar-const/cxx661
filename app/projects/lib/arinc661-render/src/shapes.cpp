@@ -133,7 +133,7 @@ void MeshBuilder::ellipseOutline(float cx, float cy, float rx, float ry, float w
 }
 
 void MeshBuilder::arc(float cx, float cy, float rx, float ry, float startDeg, float endDeg, bool closed, bool filled,
-                      const Color& color, int segments)
+                      const Color& color, int segments, float width)
 {
     if (rx <= 0 || ry <= 0) return;
     float sweep = endDeg - startDeg;
@@ -157,10 +157,10 @@ void MeshBuilder::arc(float cx, float cy, float rx, float ry, float startDeg, fl
             polygon(pts, color);
         }
     } else {
-        polyline(pts, false, 1.0F, color); // thin outline
+        polyline(pts, false, width, color);
         if (closed) {
-            line(cx, cy, pts.front().x, pts.front().y, 1.0F, color);
-            line(cx, cy, pts.back().x, pts.back().y, 1.0F, color);
+            line(cx, cy, pts.front().x, pts.front().y, width, color);
+            line(cx, cy, pts.back().x, pts.back().y, width, color);
         }
     }
 }

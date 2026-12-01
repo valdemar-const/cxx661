@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2010, 2014 Dassault Aviation. All rights reserved.
+    DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+
+    This code is free software; you can redistribute it and/or modify it
+    under the terms of the GNU General Public License version 2 only, as
+    published by the Free Software Foundation.
+
+    This code is distributed in the hope that it will be useful, but WITHOUT
+    ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+    FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+    version 2 for more details (a copy is included in the LICENSE file that
+    accompanied this code).
+
+    You should have received a copy of the GNU General Public License version
+    along with this work; if not, write to the Free Software Foundation,
+    Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301 USA.
+
+    Please contact Dassault Aviation, 9 Rond-Point des Champs Elysees, 75008 Paris,
+    France if you need additional information.
+    Alternatively if you have any questions about this project, you can visit
+    the project website at the project page on http://j661.sourceforge.net
+-->
+<LookandFeel>
+   <ui name="metal" type="metal" />
+   <ui name="nimbus" type="nimbus" />
+   <ui name="testCSS" type="css" >
+      <property name="styles" value="colorStyleSet.css" />
+   </ui>
+   <ui name="testSynth" type="synth2" >
+      <property name="file" value="synthStyle.xml" />
+      <property name="baseURL" value="." />
+   </ui>
+   <ui name="windows" type="platform">
+      <property name="path" value="com.sun.java.swing.plaf.windows.WindowsLookAndFeel" />
+   </ui>
+   <ui name="motif" type="platform">
+      <property name="path" value="com.sun.java.swing.plaf.motif.MotifLookAndFeel" />
+   </ui>
+   <ui name="windowsSynth" type="synth2" >
+      <property name="file" value="synthWindows.xml" />
+      <property name="baseURL" value="." />
+   </ui>
+   <ui name="JavaFX" type="jfx" >
+      <property name="url" value="javaFXTest.css" />
+      <property name="styleSets" value="jfxStyles.xml" />
+      <property name="rendererStyles" value="JFXrendererStyles.xml" />
+      <property name="componentsStructure" value="compStructure.xml" />
+      <property name="componentsStyles" value="compStyles.xml" />
+   </ui>
+   <ui name="JavaFXFocus" type="jfx" >
+      <property name="url" value="javaFXTestWithFocus.css" />
+      <property name="styleSets" value="jfxStyles.xml" />
+      <property name="rendererStyles" value="JFXrendererStyles.xml" />
+   </ui>
+</LookandFeel>

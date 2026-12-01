@@ -1,0 +1,244 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?> 
+<a661_df name="ARINC_SymbolsAnimated.xml" library_version="0" supp_version="5">
+  <model>
+     <prop name="ApplicationId" value="1" />
+  </model>
+  <symboltable>
+    <symboldefn name="Symbol1" >
+       <model>
+          <prop name="Id" value="1" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymSetLineStyle_1" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+          <model>
+            <prop name="Style" value="65535" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymPolyline_1" type="A661_SYMBOL_DEFN_POLYLINE">
+          <model>
+            <prop name="Closed" value="A661_FALSE" />
+            <prop name="NumVertices" value="4" />
+            <arrayprop name="Vertices">
+              <xyentry y="-720" x="-355"/>
+              <xyentry y="-1076" x="-355"/>
+              <xyentry y="-1076" x="355"/>
+              <xyentry y="-720" x="355"/>
+            </arrayprop>
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymArcCircle_5" type="A661_SYMBOL_DEFN_ARC_CIRCLE">
+          <model>
+            <prop name="EndAngle" value="180.0" />
+            <prop name="Radius" value="800" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="PosY" value="0" />
+            <prop name="PosX" value="0" />
+            <prop name="StartAngle" value="-180.0" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymPolyline_2" type="A661_SYMBOL_DEFN_POLYLINE">
+          <model>
+            <prop name="Closed" value="A661_FALSE" />
+            <prop name="NumVertices" value="4" />
+            <arrayprop name="Vertices">
+              <xyentry y="720" x="-355"/>
+              <xyentry y="1046" x="-355"/>
+              <xyentry y="1046" x="355"/>
+              <xyentry y="720" x="355"/>
+            </arrayprop>
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+          <model>
+            <prop name="RotationAngle" value="0.0" />
+            <prop name="StringText" value="SYMBOL" />
+            <prop name="PosY" value="0" />
+            <prop name="PosX" value="0" />
+            <prop name="Alignment" value="A661_CENTER" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol2" >
+       <model>
+          <prop name="Id" value="2" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymSetLineStyle_4" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+          <model>
+            <prop name="Style" value="65535" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymLine_8" type="A661_SYMBOL_DEFN_LINE">
+          <model>
+            <prop name="PosXStart" value="0" />
+            <prop name="PosXEnd" value="0" />
+            <prop name="PosYEnd" value="1800" />
+            <prop name="PosYStart" value="650" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymRectangle_2" type="A661_SYMBOL_DEFN_RECTANGLE">
+          <model>
+            <prop name="SizeX" value="1600" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="PosY" value="-650" />
+            <prop name="PosX" value="-800" />
+            <prop name="SizeY" value="1300" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol3" >
+       <model>
+          <prop name="Id" value="3" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymSetLineStyle_5" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+          <model>
+            <prop name="Style" value="65535" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymArcCircle_1" type="A661_SYMBOL_DEFN_ARC_CIRCLE">
+          <model>
+            <prop name="EndAngle" value="180.0" />
+            <prop name="Radius" value="600" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="PosY" value="0" />
+            <prop name="PosX" value="0" />
+            <prop name="StartAngle" value="-180.0" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymLine_4" type="A661_SYMBOL_DEFN_LINE">
+          <model>
+            <prop name="PosXStart" value="-600" />
+            <prop name="PosXEnd" value="600" />
+            <prop name="PosYEnd" value="0" />
+            <prop name="PosYStart" value="0" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="Symbol4" >
+       <model>
+          <prop name="Id" value="4" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymSetLineStyle_9" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+          <model>
+            <prop name="Style" value="65535" />
+          </model>
+        </symboldefncmd>
+        <symboldefncmd name="A661SymTriangle_1" type="A661_SYMBOL_DEFN_TRIANGLE">
+          <model>
+            <prop name="PosY3" value="-300" />
+            <prop name="PosX3" value="175" />
+            <prop name="PosY2" value="0" />
+            <prop name="PosX2" value="0" />
+            <prop name="Filled" value="A661_TRUE" />
+            <prop name="PosY" value="-300" />
+            <prop name="PosX" value="-175" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+    <symboldefn name="SymbolRect" >
+       <model>
+          <prop name="Id" value="5" />
+       </model>
+      <stdrepr>
+        <symboldefncmd name="A661SymRectangle_3" type="A661_SYMBOL_DEFN_RECTANGLE">
+          <model>
+            <prop name="SizeX" value="1600" />
+            <prop name="Filled" value="A661_FALSE" />
+            <prop name="PosY" value="-650" />
+            <prop name="PosX" value="-800" />
+            <prop name="SizeY" value="1300" />
+          </model>
+        </symboldefncmd>
+      </stdrepr>
+    </symboldefn>
+  </symboltable>
+  <a661_layer name="testSymbolsAnimated" >
+    <model>
+      <prop name="LayerId" value="10" />
+      <prop name="ContextNumber" value="0" />
+      <prop name="Height" value="10000" />
+      <prop name="Width" value="10000" />
+    </model>
+    <a661_widget name="Panel" type="A661_PANEL">
+      <model>
+        <prop name="WidgetIdent" value="1" />
+        <prop name="Enable" value="A661_TRUE" />
+        <prop name="Visible" value="A661_TRUE" />
+        <prop name="PosX" value="0" />
+        <prop name="PosY" value="0" />
+        <prop name="SizeX" value="10000" />
+        <prop name="SizeY" value="10000" />
+        <prop name="StyleSet" value="0" />
+      </model>
+      <a661_widget name="symbolAnimated" type="A661_SYMBOL_ANIMATED">
+        <model>
+          <prop name="WidgetIdent" value="30" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="1000" />
+          <prop name="PosY" value="1000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="ColorIndex" value="DEFAULT" />
+          <prop name="LoopType" value="A661_LOOP_FORWARD_AND_BLANK" />
+          <prop name="NumberOfSymbols" value="3" />
+          <prop name="IndexOfFrequency" value="0" />
+          <prop name="AnimationType" value="A661_DONT_RUN" />
+          <arrayprop name="SymbolArray">
+            <entry value="1" />
+            <entry value="4" />
+            <entry value="5" />
+          </arrayprop>
+          <arrayprop name="OrientationArray">
+            <entry value="0.0" />
+            <entry value="0.0" />
+            <entry value="0.0" />
+          </arrayprop>
+          <arrayprop name="MovementXArray">
+            <entry value="1000" />
+            <entry value="2000" />
+            <entry value="3000" />
+          </arrayprop>
+          <arrayprop name="MovementYArray">
+            <entry value="0" />
+            <entry value="0" />
+            <entry value="0" />
+          </arrayprop>
+        </model>
+      </a661_widget>
+      <a661_widget name="symbol" type="A661_SYMBOL">
+        <model>
+          <prop name="WidgetIdent" value="40" />
+          <prop name="MotionAllowed" value="A661_TRUE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="5001" />
+          <prop name="PosY" value="5000" />
+          <prop name="RotationAngle" value="0.0" />
+          <prop name="StyleSet" value="0" />
+          <prop name="SymbolReference" value="Symbol1" />
+          <prop name="ColorIndex" value="DEFAULT" />
+        </model>
+      </a661_widget>
+      <a661_widget name="gpRectangle" type="A661_GP_RECTANGLE">
+        <model>
+          <prop name="WidgetIdent" value="20" />
+          <prop name="Anonymous" value="A661_FALSE" />
+          <prop name="Visible" value="A661_TRUE" />
+          <prop name="PosX" value="5000" />
+          <prop name="PosY" value="5000" />
+          <prop name="SizeX" value="2000" />
+          <prop name="SizeY" value="2000" />
+          <prop name="StyleSet" value="0" />
+          <prop name="ColorIndex" value="DEFAULT" />
+          <prop name="Filled" value="A661_FALSE" />
+          <prop name="FillIndex" value="DEFAULT" />
+          <prop name="Halo" value="A661_FALSE" />
+        </model>
+      </a661_widget>
+    </a661_widget>
+  </a661_layer>
+</a661_df>

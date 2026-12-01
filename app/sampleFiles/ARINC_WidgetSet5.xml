@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="elec" library_version="0" supp_version="2">
+   <model>
+      <prop name="ApplicationId" value="1"/>
+   </model>
+   <symboltable>
+      <symboldefn name="Symbol1">
+         <model>
+            <prop name="Id" value="1"/>
+         </model>
+         <stdrepr>
+            <symboldefncmd name="A661SymSetLineStyle_1" type="A661_SYMBOL_DEFN_SET_LINE_STYLE">
+               <model>
+                  <prop name="Style" value="dotted"/>
+               </model>
+            </symboldefncmd>
+            <symboldefncmd name="A661SymPolyline_1" type="A661_SYMBOL_DEFN_POLYLINE">
+               <model>
+                  <prop name="NumVertices" value="4"/>
+                  <prop name="Closed" value="A661_FALSE"/>
+                  <arrayprop name="Vertices">
+                     <xyentry x="-355" y="-720"/>
+                     <xyentry x="-355" y="-1076"/>
+                     <xyentry x="355" y="-1076"/>
+                     <xyentry x="355" y="-720"/>
+                  </arrayprop>
+               </model>
+            </symboldefncmd>
+            <symboldefncmd name="A661SymArcCircle_5" type="A661_SYMBOL_DEFN_ARC_CIRCLE">
+               <model>
+                  <prop name="Filled" value="A661_FALSE"/>
+                  <prop name="UnusedPad" value="0"/>
+                  <prop name="PosX" value="0"/>
+                  <prop name="PosY" value="0"/>
+                  <prop name="Radius" value="800"/>
+                  <prop name="StartAngle" value="-180"/>
+                  <prop name="EndAngle" value="179.9"/>
+               </model>
+            </symboldefncmd>
+            <symboldefncmd name="A661SymPolyline_2" type="A661_SYMBOL_DEFN_POLYLINE">
+               <model>
+                  <prop name="NumVertices" value="4"/>
+                  <prop name="Closed" value="A661_FALSE"/>
+                  <arrayprop name="Vertices">
+                     <xyentry x="-355" y="720"/>
+                     <xyentry x="-355" y="1046"/>
+                     <xyentry x="355" y="1046"/>
+                     <xyentry x="355" y="720"/>
+                  </arrayprop>
+               </model>
+            </symboldefncmd>
+            <symboldefncmd name="A661SymText" type="A661_SYMBOL_DEFN_TEXT">
+               <model>
+                  <prop name="StringText" value="SYMBOL"/>
+                  <prop name="Alignment" value="A661_CENTER"/>
+                  <prop name="RotationAngle" value="0"/>
+                  <prop name="PosX" value="0"/>
+                  <prop name="PosY" value="0"/>
+               </model>
+            </symboldefncmd>
+         </stdrepr>
+      </symboldefn>
+   </symboltable>
+   <a661_layer name="testSymbols">
+      <model>
+         <prop name="MinWidgetIdent" value="1"/>
+         <prop name="MaxWidgetIdent" value="65535"/>
+         <prop name="LayerId" value="70"/>
+         <prop name="ContextNumber" value="0"/>
+         <prop name="Height" value="10000"/>
+         <prop name="Width" value="10000"/>
+      </model>
+      <a661_widget name="Panel" type="A661_PANEL">
+         <model>
+            <prop name="WidgetIdent" value="1"/>
+            <prop name="Enable" value="A661_TRUE"/>
+            <prop name="Visible" value="A661_TRUE"/>
+            <prop name="PosX" value="0"/>
+            <prop name="PosY" value="0"/>
+            <prop name="SizeX" value="10000"/>
+            <prop name="SizeY" value="10000"/>
+            <prop name="StyleSet" value="0"/>
+         </model>
+         <a661_widget name="Symbol_1" type="A661_SYMBOL">
+            <model>
+               <prop name="WidgetIdent" value="51"/>
+               <prop name="Visible" value="A661_TRUE"/>
+               <prop name="PosX" value="2000"/>
+               <prop name="PosY" value="2000"/>
+               <prop name="RotationAngle" value="0"/>
+               <prop name="StyleSet" value="0"/>
+               <prop name="SymbolReference" value="Symbol1"/>
+               <prop name="ColorIndex" value="red"/>
+            </model>
+         </a661_widget>
+      </a661_widget>
+   </a661_layer>
+</a661_df>

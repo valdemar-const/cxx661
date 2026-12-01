@@ -1,12 +1,12 @@
 // The CDS runtime: applies the commands of the User Applications to the
 // layers/widgets of the definition and produces the notifications the CDS
-// sends back. GUI-free and socket-free — transports hand it byte buffers.
+// sends back (ARINC 661 Part 1, 4.5.4). GUI-free and socket-free: the
+// transports hand it byte buffers.
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -17,19 +17,34 @@
 
 namespace arinc661 {
 
-struct RuntimeOptions {
-    /// Byte order of notifications produced by user interaction (which is not
-    /// a reply to a request).
-    bool bigEndian{false};
+struct ARINC661_CORE_API RuntimeOptions {
+    /// Byte order of the notifications produced by user interaction (which
+    /// are not replies to a request).
+    bool bigEndian{true};
     /// Whether a UA may change parameters of a layer while it is not active
     /// (ARINC 661 says no; the standard behaviour is the default).
     bool strictActivation{true};
+    /// Layers are visible as soon as they are loaded (server.autoVisible).
+    bool autoVisible{true};
+    /// Send A661_NOTE_LAYER_IS_ACTIVE / INACTIVE after a UA request.
+    bool layerNotifications{true};
 };
 
-struct ApplyStats {
-    std::size_t blocks{0};  // blocks in the message
-    std::size_t applied{0}; // successfully applied
-    std::size_t errors{0};  // error reports sent back
+struct ARINC661_CORE_API ApplyStats {
+    std::size_t blocks{0};  // layer blocks in the message
+    std::size_t applied{0}; // parameters and requests applied
+    std::size_t errors{0};  // error notifications sent back
+};
+
+/// One line of the run-time trace (shown in the log panels).
+struct ARINC661_CORE_API RuntimeTrace {
+    enum class Kind { Set, Request, Error, Event, Note };
+    Kind kind{Kind::Set};
+    std::uint8_t layer{0};
+    std::uint16_t context{0};
+    WidgetId widget{0};
+    std::uint16_t id{0};
+    std::string text;
 };
 
 /// Simulated Cockpit Display System.
@@ -37,45 +52,47 @@ class ARINC661_CORE_API CdsRuntime {
 public:
     explicit CdsRuntime(CdsDefinition& def, RuntimeOptions options = {});
 
-    /// Applies one UA message and returns the reply (the error reports, if
-    /// any) in the endianness of the request. Malformed messages yield an
-    /// A661_ERR_INVALID_COMMAND_STRUCTURE / A661_ERR_WRONG_ARINC_ID report.
-    std::vector<std::byte> applyMessage(std::span<const std::byte> message);
-    ApplyStats applyMessage(std::span<const std::byte> message, std::vector<std::byte>& reply);
+    /// Applies one UA message and returns the reply (error notifications and
+    /// layer notifications) in the byte order of the request. Malformed
+    /// messages yield an A661_ERR_BAD_COMMAND notification when the layer
+    /// could be read.
+    std::vector<std::uint8_t> applyMessage(std::span<const std::uint8_t> message, ApplyStats& stats);
+    std::vector<std::uint8_t> applyMessage(std::span<const std::uint8_t> message);
 
     // --- direct API (GUI, tests) -----------------------------------------
-    /// Sets a runtime parameter by name. Fails when the parameter is not
-    /// runtime-settable or the value has the wrong type.
+    /// Sets a run-time parameter by name. Fails when the parameter is not
+    /// run-time settable or the value has the wrong type.
     bool setParameter(Layer& layer, Widget& widget, std::string_view paramName, const PropValue& value,
                       std::string* error = nullptr);
-    bool setParameter(Layer& layer, Widget& widget, ParamId param, const PropValue& value,
-                      std::string* error = nullptr);
-    bool setLayerVisible(LayerId layer, ContextId context, bool visible);
-    bool setLayerActive(LayerId layer, ContextId context, bool active);
+    bool setLayerVisible(LayerId layer, bool visible);
+    bool setLayerActive(LayerId layer, bool active);
+    bool focusWidget(LayerId layer, WidgetId widget);
 
     // --- events produced by the display ------------------------------------
-    /// Queues a widget event carrying the widget's current value of the parameter.
-    void pushWidgetEvent(const Layer& layer, const Widget& widget, std::string_view paramName);
-    void pushWidgetEvent(const Layer& layer, const Widget& widget, std::string_view paramName,
-                         const PropValue& value);
-    void pushLayerEvent(const Layer& layer, std::string_view eventName);
+    /// Queues a widget event (A661_NOTIFY_WIDGET_EVENT) carrying `values`.
+    /// The event definition comes from the catalogue; the parameters of the
+    /// event are set on the widget as well.
+    void pushWidgetEvent(const Layer& layer, Widget& widget, ParamHexId eventId, std::span<const PropValue> values);
+    void pushWidgetEvent(const Layer& layer, Widget& widget, std::string_view eventArincId);
+    /// Queues a layer notification (A661_NOTIFY_LAYER_EVENT).
+    void pushLayerEvent(const Layer& layer, std::uint16_t noteId);
     [[nodiscard]] bool hasNotifications() const { return !notifications_.empty(); }
     /// Hands out all queued notifications as one message (empty when none).
-    std::vector<std::byte> takeNotifications();
+    std::vector<std::uint8_t> takeNotifications();
 
     // --- user interaction on the display -----------------------------------
-    enum class PointerAction { Down, Up, Enter, Leave };
+    enum class PointerAction { Down, Up, Move, Enter, Leave };
     /// Feeds a pointer event on an interactive widget: buttons press/release,
-    /// toggles and check boxes flip, radio buttons switch on, edit boxes commit.
-    /// Coordinates are in layer units (used for sliders / scroll bars).
+    /// toggles and check buttons flip, edit boxes report. Coordinates are in
+    /// layer units (used for sliders).
     void handlePointer(Layer& layer, Widget& widget, PointerAction action, double x, double y);
-    /// Directly toggles the state widget (toggle button, check box, radio button).
+    /// Flips the state widget (toggle / check / multi-state button) and reports it.
     void toggle(Layer& layer, Widget& widget);
-    /// Sets the value of a slider / scroll bar from a pointer position.
+    /// Sets the value of a slider from a pointer position and reports it.
     void dragValue(Layer& layer, Widget& widget, double x, double y);
-    /// Commits text typed into an edit box (sends A661_VALUE).
+    /// Commits text typed into an edit box (A661_EVT_STRING_CONFIRMED).
     void commitText(Layer& layer, Widget& widget, std::string_view text);
-    /// Selects an entry of a combo box (sends SelectedEntry).
+    /// Selects an entry of a combo box / scroll list (A661_EVT_SEL_ENTRY_CHANGE).
     void selectEntry(Layer& layer, Widget& widget, int entry);
 
     [[nodiscard]] bool isPressed(const Layer& layer, WidgetId widget) const;
@@ -85,38 +102,51 @@ public:
     [[nodiscard]] std::uint64_t revision() const { return revision_; }
     /// Called after each visible change (the GUI schedules a repaint).
     std::function<void()> onChanged;
-    /// Called after each widget/layer event was queued (the transport sends it).
+    /// Called after each notification was queued (the transport sends it).
     std::function<void()> onNotification;
+    /// Called for every parameter set (server property panels).
+    std::function<void(const Layer&, const Widget&, std::string_view)> onParameterChanged;
+    /// Trace of the last applied message (log panels).
+    std::vector<RuntimeTrace> trace;
+    std::size_t maxTrace{500};
 
     [[nodiscard]] const CdsDefinition& definition() const { return def_; }
     [[nodiscard]] CdsDefinition& definition() { return def_; }
     [[nodiscard]] const RuntimeOptions& options() const { return options_; }
 
+    /// Text of the value for the trace / the property panels.
+    [[nodiscard]] static std::string describe(const PropValue& value);
+
 private:
     void changed();
-    void pushLayerAddress(proto::MessageWriter& w, const Layer& layer, const Widget& widget);
-    void appendNotification(const std::function<void(proto::MessageWriter&)>& fill);
+    void record(RuntimeTrace::Kind kind, const proto::LayerBlock& block, WidgetId widget, std::uint16_t id,
+                std::string text);
+    void sendError(proto::MessageWriter& writer, const proto::LayerBlock& block, std::uint16_t errorType,
+                   const std::string& reason);
+    /// Applies one A661_CMD_SET_PARAMETER command content.
+    bool setParameters(const proto::LayerBlock& block, Layer& layer, std::span<const std::uint8_t> content,
+                       proto::MessageWriter& reply, ApplyStats& stats);
+    bool applyRequest(const proto::LayerBlock& block, Layer& layer, std::span<const std::uint8_t> content,
+                      proto::MessageWriter& reply, ApplyStats& stats);
+    bool applyArray(const Widget& widget, const catalog::MessageDef& message, std::vector<PropValue>& cells,
+                    std::string& error);
+    void appendEvent(proto::MessageWriter& writer, const Layer& layer, const Widget& widget, ParamHexId eventId,
+                     std::span<const PropValue> values);
 
     CdsDefinition& def_;
     RuntimeOptions options_;
     std::uint64_t revision_{1};
-    std::vector<std::byte> notifications_;
-    std::set<WidgetId> pressed_; // per layer is implied by unique widget ids
-    std::set<LayerId> pressedLayers_;
+    std::vector<std::uint8_t> notifications_;
+    std::vector<WidgetId> pressed_;
 };
 
-/// Finds the deepest visible widget of the layer under a point (layer units).
-/// Containers are returned when no interactive child is hit.
-[[nodiscard]] ARINC661_CORE_API const Widget* hitTest(const Layer& layer, double x, double y);
-/// Whether the widget reacts to pointer input (interactive widgets only).
-[[nodiscard]] ARINC661_CORE_API bool isInteractiveWidget(const Widget& widget);
+/// Finds the deepest visible, enabled widget of the layer under a point
+/// (layer units). Containers are returned when no interactive child is hit;
+/// nullptr outside every widget.
+[[nodiscard]] ARINC661_CORE_API Widget* hitTest(Layer& layer, double x, double y);
+[[nodiscard]] const Widget* hitTest(const Layer& layer, double x, double y);
 
-/// Width/height a widget occupies on the display: its Width/Height when
-/// positive, otherwise a sensible size by widget type (hit-testing, drawing).
-struct ARINC661_CORE_API Extent {
-    std::int64_t w{0};
-    std::int64_t h{0};
-};
-[[nodiscard]] ARINC661_CORE_API Extent effectiveExtent(const Widget& widget);
+/// Whether the widget occupies the point (layer units).
+[[nodiscard]] ARINC661_CORE_API bool contains(const Widget& widget, double x, double y);
 
 } // namespace arinc661

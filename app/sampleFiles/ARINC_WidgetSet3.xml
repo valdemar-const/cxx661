@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<a661_df name="Layer6" library_version="0" supp_version="2">
+   <model>
+      <prop name="ApplicationId" value="1"/>
+   </model>
+   <a661_layer name="Layer6">
+      <model>
+         <prop name="MinWidgetIdent" value="1"/>
+         <prop name="MaxWidgetIdent" value="65535"/>
+         <prop name="LayerId" value="62"/>
+         <prop name="ContextNumber" value="0"/>
+         <prop name="Height" value="10000"/>
+         <prop name="Width" value="10000"/>
+      </model>
+      <a661_widget name="LABEL_1" type="A661_LABEL">
+         <model>
+            <prop name="WidgetIdent" value="55"/>
+            <prop name="Anonymous" value="A661_FALSE"/>
+            <prop name="Visible" value="A661_TRUE"/>
+            <prop name="PosX" value="0"/>
+            <prop name="PosY" value="0"/>
+            <prop name="SizeX" value="4000"/>
+            <prop name="SizeY" value="4000"/>
+            <prop name="RotationAngle" value="0"/>
+            <prop name="StyleSet" value="0"/>
+            <prop name="MaxStringLength" value="15"/>
+            <prop name="MotionAllowed" value="A661_FALSE"/>
+            <prop name="Font" value="default"/>
+            <prop name="ColorIndex" value="red"/>
+            <prop name="Alignment" value="A661_LEFT"/>
+            <prop name="LabelString" value="LABEL CLIPPED"/>
+         </model>
+      </a661_widget>
+      <a661_widget name="tabbed panel group" type="A661_TABBED_PANEL_GROUP">
+         <model>
+            <prop name="WidgetIdent" value="29"/>
+            <prop name="Enable" value="A661_TRUE"/>
+            <prop name="Visible" value="A661_TRUE"/>
+            <prop name="PosX" value="1000"/>
+            <prop name="PosY" value="1000"/>
+            <prop name="SizeX" value="9000"/>
+            <prop name="SizeY" value="9000"/>
+            <prop name="StyleSet" value="0"/>
+            <prop name="ActiveTabbedPanelID" value="33"/>
+            <prop name="TabPosition" value="A661_TOP"/>
+            <prop name="AutomaticInsetSizeFlag" value="A661_TRUE"/>
+         </model>
+         <a661_widget name="tabbed panel 1" type="A661_TABBED_PANEL">
+            <model>
+               <prop name="WidgetIdent" value="33"/>
+               <prop name="Enable" value="A661_TRUE"/>
+               <prop name="Visible" value="A661_TRUE"/>
+               <prop name="StyleSet" value="0"/>
+               <prop name="NextFocusedWidget" value="0"/>
+               <prop name="MaxStringLength" value="17"/>
+               <prop name="PictureReference" value="0"/>
+               <prop name="PicturePosition" value="A661_LEFT"/>
+               <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+               <prop name="Alignment" value="A661_CENTER"/>
+               <prop name="InsetSize" value="50"/>
+               <prop name="LabelString" value="TAB1"/>
+            </model>
+            <a661_widget name="check button" type="A661_CHECK_BUTTON">
+               <model>
+                  <prop name="WidgetIdent" value="36"/>
+                  <prop name="Enable" value="A661_TRUE"/>
+                  <prop name="Visible" value="A661_TRUE"/>
+                  <prop name="PosX" value="2000"/>
+                  <prop name="PosY" value="2000"/>
+                  <prop name="SizeX" value="5000"/>
+                  <prop name="SizeY" value="2000"/>
+                  <prop name="StyleSet" value="0"/>
+                  <prop name="NextFocusedWidget" value="0"/>
+                  <prop name="MaxStringLength" value="14"/>
+                  <prop name="CheckButtonState" value="A661_UNSELECTED"/>
+                  <prop name="Alignment" value="A661_CENTER"/>
+                  <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+                  <prop name="PicturePosition" value="A661_LEFT"/>
+                  <prop name="LabelString" value="CHECK BUTTON"/>
+               </model>
+            </a661_widget>
+            <a661_widget name="Picture_1" type="A661_PICTURE">
+               <model>
+                  <prop name="WidgetIdent" value="19"/>
+                  <prop name="Visible" value="A661_TRUE"/>
+                  <prop name="PosX" value="3000"/>
+                  <prop name="PosY" value="4000"/>
+                  <prop name="SizeX" value="1000"/>
+                  <prop name="SizeY" value="1000"/>
+                  <prop name="StyleSet" value="0"/>
+                  <prop name="PictureReference" value="Hand"/>
+               </model>
+            </a661_widget>
+            <a661_widget name="Picture_2" type="A661_PICTURE">
+               <model>
+                  <prop name="WidgetIdent" value="20"/>
+                  <prop name="Visible" value="A661_TRUE"/>
+                  <prop name="PosX" value="1000"/>
+                  <prop name="PosY" value="4000"/>
+                  <prop name="SizeX" value="1000"/>
+                  <prop name="SizeY" value="1000"/>
+                  <prop name="StyleSet" value="0"/>
+                  <prop name="PictureReference" value="Ball"/>
+               </model>
+            </a661_widget>
+         </a661_widget>
+         <a661_widget name="tabbed panel 2" type="A661_TABBED_PANEL">
+            <model>
+               <prop name="WidgetIdent" value="38"/>
+               <prop name="Enable" value="A661_TRUE"/>
+               <prop name="Visible" value="A661_TRUE"/>
+               <prop name="StyleSet" value="11"/>
+               <prop name="NextFocusedWidget" value="0"/>
+               <prop name="MaxStringLength" value="17"/>
+               <prop name="PictureReference" value="0"/>
+               <prop name="PicturePosition" value="A661_LEFT"/>
+               <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+               <prop name="Alignment" value="A661_CENTER"/>
+               <prop name="InsetSize" value="50"/>
+               <prop name="LabelString" value="TAB2"/>
+            </model>
+            <a661_widget name="Radio Box" type="A661_RADIO_BOX">
+               <model>
+                  <prop name="WidgetIdent" value="50"/>
+                  <prop name="Enable" value="A661_TRUE"/>
+                  <prop name="Visible" value="A661_TRUE"/>
+               </model>
+               <a661_widget name="check 1" type="A661_CHECK_BUTTON">
+                  <model>
+                     <prop name="WidgetIdent" value="51"/>
+                     <prop name="Enable" value="A661_TRUE"/>
+                     <prop name="Visible" value="A661_TRUE"/>
+                     <prop name="PosX" value="1000"/>
+                     <prop name="PosY" value="1000"/>
+                     <prop name="SizeX" value="3000"/>
+                     <prop name="SizeY" value="1000"/>
+                     <prop name="StyleSet" value="2000"/>
+                     <prop name="NextFocusedWidget" value="0"/>
+                     <prop name="MaxStringLength" value="14"/>
+                     <prop name="CheckButtonState" value="A661_UNSELECTED"/>
+                     <prop name="Alignment" value="A661_CENTER"/>
+                     <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+                     <prop name="PicturePosition" value="A661_CENTER"/>
+                     <prop name="LabelString" value="CHECK 1"/>
+                  </model>
+               </a661_widget>
+               <a661_widget name="check 2" type="A661_CHECK_BUTTON">
+                  <model>
+                     <prop name="WidgetIdent" value="52"/>
+                     <prop name="Enable" value="A661_TRUE"/>
+                     <prop name="Visible" value="A661_TRUE"/>
+                     <prop name="PosX" value="1000"/>
+                     <prop name="PosY" value="3000"/>
+                     <prop name="SizeX" value="3000"/>
+                     <prop name="SizeY" value="1000"/>
+                     <prop name="StyleSet" value="2000"/>
+                     <prop name="NextFocusedWidget" value="0"/>
+                     <prop name="MaxStringLength" value="14"/>
+                     <prop name="CheckButtonState" value="A661_UNSELECTED"/>
+                     <prop name="Alignment" value="A661_CENTER"/>
+                     <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+                     <prop name="PicturePosition" value="A661_CENTER"/>
+                     <prop name="LabelString" value="CHECK 2"/>
+                  </model>
+               </a661_widget>
+               <a661_widget name="check 3" type="A661_CHECK_BUTTON">
+                  <model>
+                     <prop name="WidgetIdent" value="53"/>
+                     <prop name="Enable" value="A661_TRUE"/>
+                     <prop name="Visible" value="A661_TRUE"/>
+                     <prop name="PosX" value="1000"/>
+                     <prop name="PosY" value="5000"/>
+                     <prop name="SizeX" value="3000"/>
+                     <prop name="SizeY" value="1000"/>
+                     <prop name="StyleSet" value="2000"/>
+                     <prop name="NextFocusedWidget" value="0"/>
+                     <prop name="MaxStringLength" value="14"/>
+                     <prop name="CheckButtonState" value="A661_UNSELECTED"/>
+                     <prop name="Alignment" value="A661_CENTER"/>
+                     <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+                     <prop name="PicturePosition" value="A661_CENTER"/>
+                     <prop name="LabelString" value="CHECK 3"/>
+                  </model>
+               </a661_widget>
+            </a661_widget>
+         </a661_widget>
+         <a661_widget name="tabbed panel 3" type="A661_TABBED_PANEL">
+            <model>
+               <prop name="WidgetIdent" value="100"/>
+               <prop name="Enable" value="A661_TRUE"/>
+               <prop name="Visible" value="A661_TRUE"/>
+               <prop name="StyleSet" value="0"/>
+               <prop name="NextFocusedWidget" value="0"/>
+               <prop name="MaxStringLength" value="17"/>
+               <prop name="PictureReference" value="0"/>
+               <prop name="PicturePosition" value="A661_LEFT"/>
+               <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+               <prop name="Alignment" value="A661_CENTER"/>
+               <prop name="InsetSize" value="50"/>
+               <prop name="LabelString" value="TAB3"/>
+            </model>
+            <a661_widget name="check button" type="A661_EDIT_BOX_MULTILINE">
+               <model>
+                  <prop name="WidgetIdent" value="110"/>
+                  <prop name="Enable" value="A661_TRUE"/>
+                  <prop name="Visible" value="A661_TRUE"/>
+                  <prop name="PosX" value="2000"/>
+                  <prop name="PosY" value="2000"/>
+                  <prop name="SizeX" value="5000"/>
+                  <prop name="SizeY" value="2000"/>
+                  <prop name="StyleSet" value="0"/>
+                  <prop name="NextFocusedWidget" value="0"/>
+                  <prop name="MaxStringLength" value="100"/>
+                  <prop name="Alignment" value="A661_CENTER"/>
+                  <prop name="VerticalScroll" value="A661_LEFT"/>
+                  <prop name="AutomaticFocusMotion" value="A661_FALSE"/>
+                  <prop name="LabelString" value="WORD1 WORD1 WORD1 WORD1 WORD1"/>
+               </model>
+            </a661_widget>
+         </a661_widget>
+      </a661_widget>
+   </a661_layer>
+</a661_df>

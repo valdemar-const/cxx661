@@ -3,6 +3,7 @@
 #include <arinc661/net/transport.h>
 
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <thread>
 
@@ -17,7 +18,7 @@ NetworkConfig tcpConfig(std::uint16_t port)
     NetworkConfig c;
     c.protocol = TransportProtocol::Tcp;
     c.host = "127.0.0.1";
-    c.port = port;
+    c.inputPort = port;
     return c;
 }
 
@@ -26,7 +27,7 @@ NetworkConfig udpConfig(std::uint16_t port, std::uint16_t outputPort)
     NetworkConfig c;
     c.protocol = TransportProtocol::Udp;
     c.host = "127.0.0.1";
-    c.port = port;
+    c.inputPort = port;
     c.outputPort = outputPort;
     return c;
 }
@@ -38,6 +39,63 @@ T waitFor(std::future<T> future, T fallback)
         return fallback;
     }
     return future.get();
+}
+
+Bytes toBytes(const std::vector<std::uint8_t>& bytes)
+{
+    const auto raw = std::as_bytes(std::span<const std::uint8_t>(bytes));
+    return Bytes(raw.begin(), raw.end());
+}
+
+/// A661_CMD_SET_PARAMETER of one 32 bit parameter (Byte4 structure).
+Bytes setParameterMessage(std::uint8_t layer, std::uint16_t context, std::uint16_t widget, std::uint16_t param,
+                          std::uint32_t value)
+{
+    proto::MessageWriter writer(proto::Endian::Big);
+    writer.beginLayerBlock(layer, context);
+    writer.beginCommand(proto::CmdSetParameter);
+    writer.u16(widget);
+    writer.pad(2);
+    writer.u16(param);
+    writer.pad(2);
+    writer.u32(value);
+    writer.endCommand();
+    writer.endLayerBlock();
+    return toBytes(writer.finish());
+}
+
+/// A661_CMD_UA_REQUEST (layer request).
+Bytes uaRequestMessage(std::uint8_t layer, std::uint16_t context, std::uint16_t request)
+{
+    proto::MessageWriter writer(proto::Endian::Big);
+    writer.beginLayerBlock(layer, context);
+    writer.beginCommand(proto::CmdUaRequest);
+    writer.u16(request);
+    writer.pad(2);
+    writer.endCommand();
+    writer.endLayerBlock();
+    return toBytes(writer.finish());
+}
+
+/// A661_NOTIFY_LAYER_EVENT sent back by the CDS.
+Bytes layerEventMessage(std::uint8_t layer, std::uint16_t context, std::uint16_t note)
+{
+    proto::MessageWriter writer(proto::Endian::Big);
+    writer.beginLayerBlock(layer, context);
+    writer.beginCommand(proto::NotifyLayerEvent);
+    writer.u16(note);
+    writer.pad(2);
+    writer.endCommand();
+    writer.endLayerBlock();
+    return toBytes(writer.finish());
+}
+
+/// Two messages sent back to back: the framing must split the stream.
+Bytes joined(const Bytes& a, const Bytes& b)
+{
+    Bytes out(a);
+    out.insert(out.end(), b.begin(), b.end());
+    return out;
 }
 
 } // namespace
@@ -54,6 +112,7 @@ TEST(Transport, TcpLoopback)
     std::string error;
     ASSERT_TRUE(server->start(error)) << error;
     EXPECT_TRUE(server->isRunning());
+    EXPECT_EQ(server->describe(), "tcp://127.0.0.1:45555");
 
     auto client = net::makeClientTransport(tcpConfig(45555));
     std::promise<Bytes> reply;
@@ -62,8 +121,7 @@ TEST(Transport, TcpLoopback)
     });
     ASSERT_TRUE(client->start(error)) << error;
 
-    const Bytes msg = proto::makeWidgetParameterMessage(1, 1, 20, 0xB001, ParamType::String,
-                                                        PropValue(std::string("hello")));
+    const Bytes msg = setParameterMessage(1, 1, 20, 0xB300, 1500); // A661_POS_X
     // the client may not be connected yet; retry briefly
     for (int i = 0; i < 50 && client->peerCount() == 0; ++i) {
         std::this_thread::sleep_for(20ms);
@@ -75,10 +133,10 @@ TEST(Transport, TcpLoopback)
     ASSERT_EQ(got, msg);
     EXPECT_EQ(waitFor(peer.get_future(), Peer{}).address, "127.0.0.1");
 
-    // a reply from the CDS reaches the UA
-    const Bytes err = proto::makeLayerCommandMessage(proto::Command::LayerVisible, 1, 1);
-    server->send(err);
-    EXPECT_EQ(waitFor(reply.get_future(), Bytes{}), err);
+    // a notification of the CDS reaches the UA
+    const Bytes note = layerEventMessage(1, 1, proto::NoteLayerIsActive);
+    server->send(note);
+    EXPECT_EQ(waitFor(reply.get_future(), Bytes{}), note);
 
     EXPECT_EQ(server->peerCount(), 1u);
     client->stop();
@@ -116,12 +174,11 @@ TEST(Transport, UdpLoopback)
     ASSERT_TRUE(client->start(error)) << error;
     std::this_thread::sleep_for(50ms);
 
-    const Bytes msg = proto::makeLayerCommandMessage(proto::Command::LayerHide, 1, 1);
+    const Bytes msg = uaRequestMessage(1, 1, proto::ReqLayerInactive);
     client->send(msg);
     EXPECT_EQ(waitFor(received.get_future(), Bytes{}), msg);
 
-    const Bytes event = proto::makeWidgetParameterMessage(1, 1, 20, 0xB001, ParamType::Long,
-                                                          PropValue(std::int64_t{7}), proto::Endian::Big);
+    const Bytes event = setParameterMessage(1, 1, 20, 0xB300, 7);
     server->send(event);
     EXPECT_EQ(waitFor(reply.get_future(), Bytes{}), event) << "answered to the sender's port";
 

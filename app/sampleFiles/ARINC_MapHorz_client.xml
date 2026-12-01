@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<!--
+                    MODIFIED BSD LICENSE
+ ***** BEGIN LICENSE BLOCK *****
+
+    Copyright (c) 2011, 2012, 2014 Dassault Aviation
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+    1. Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+    3. All advertising materials mentioning features or use of this software
+    must display the following acknowledgement:
+    This product includes software developed by the <organization>.
+    4. Neither the name of the <organization> nor the
+    names of its contributors may be used to endorse or promote products
+    derived from this software without specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY <COPYRIGHT HOLDER> ''AS IS'' AND ANY
+    EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY
+    DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+    (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+    ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+    DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
+ ***** END LICENSE BLOCK *****
+
+    Please contact Dassault Aviation, 9 Rond-Point des Champs Elysees, 75008 Paris,
+    France if you need additional information.
+    Alternatively if you have any questions about this project, you can visit
+    the project website at the project page on http://j661.sourceforge.net
+-->
+<maps date="30 avr. 2009 22:25:29">
+  <layer id="1" name="mapHorz" >
+    <mapItemList id="3" name="maphorzItemlist" >
+      <mapItem index="1" type="A661_SYMBOL_GENERIC" >
+        <attr name="Y" value="0.0040" />
+        <attr name="SymbolType" value="1" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="RelativePosition" value="A661_FALSE" />
+        <attr name="X" value="0.0020" />
+      </mapItem>
+      <mapItem index="2" type="A661_ITEM_STYLE" >
+        <attr name="ItemStyleSet" value="1" />
+      </mapItem>
+      <mapItem index="3" type="A661_SYMBOL_CIRCLE" >
+        <attr name="Y" value="0.0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="0.0" />
+        <attr name="Radius" value="12.0" />
+      </mapItem>
+      <mapItem index="4" type="A661_SYMBOL_GENERIC" >
+        <attr name="Y" value="200.0" />
+        <attr name="SymbolType" value="0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="RelativePosition" value="A661_TRUE" />
+        <attr name="X" value="400.0" />
+      </mapItem>
+      <mapItem index="5" type="A661_LEGEND_ANCHOR" >
+        <attr name="Y" value="0.0" />
+        <attr name="RelativePosition" value="A661_TRUE" />
+        <attr name="X" value="1000.0" />
+      </mapItem>
+      <mapItem index="6" type="A661_LEGEND" >
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="LegendString" value="TITI" />
+      </mapItem>
+      <mapItem index="7" type="A661_LEGEND" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="LegendString" value="TOTO" />
+      </mapItem>
+      <mapItem index="8" type="A661_SYMBOL_ROTATED" >
+        <attr name="Y" value="0.0080" />
+        <attr name="SymbolType" value="0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="RelativePosition" value="A661_FALSE" />
+        <attr name="X" value="0.0080" />
+        <attr name="Orientation" value="30.0" />
+      </mapItem>
+      <mapItem index="9" type="A661_ITEM_STYLE" >
+        <attr name="ItemStyleSet" value="2" />
+      </mapItem>
+      <mapItem index="10" type="A661_LINE_START" >
+        <attr name="Y" value="0.0080" />
+        <attr name="X" value="0.0020" />
+      </mapItem>
+      <mapItem index="11" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="0.0050" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="-0.0020" />
+      </mapItem>
+      <mapItem index="12" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="0.0060" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="-0.0040" />
+      </mapItem>
+      <mapItem index="13" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="0.0080" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="-0.0050" />
+      </mapItem>
+      <mapItem index="14" type="A661_LINE_START" >
+        <attr name="Y" value="-0.0080" />
+        <attr name="X" value="0.0080" />
+      </mapItem>
+      <mapItem index="15" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="-0.0060" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="0.0060" />
+      </mapItem>
+      <mapItem index="16" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="0.0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="0.0060" />
+      </mapItem>
+      <mapItem index="17" type="A661_SYMBOL_TARGET" >
+        <attr name="Length" value="2" />
+        <attr name="Y" value="-0.0020" />
+        <attr name="SymbolType" value="0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="-0.0050" />
+        <attr name="Orientation" value="20.0" />
+      </mapItem>
+      <mapItem index="18" type="A661_LEGEND" >
+        <attr name="EndFlag" value="A661_TRUE" />
+        <attr name="LegendString" value="TEXT" />
+      </mapItem>
+      <mapItem index="19" type="A661_LINE_START" >
+        <attr name="Y" value="-0.0080" />
+        <attr name="X" value="0.0" />
+      </mapItem>
+      <mapItem index="20" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="-0.0070" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="-0.0044" />
+      </mapItem>
+      <mapItem index="21" type="A661_LINE_ARC" >
+        <attr name="InboundCourse" value="30.0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="CourseChange" value="50.0" />
+        <attr name="Radius" value="15.0" />
+      </mapItem>
+      <mapItem index="22" type="A661_LINE_SEGMENT" >
+        <attr name="Y" value="0.0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="X" value="0.0" />
+      </mapItem>
+      <mapItem index="23" type="A661_SYMBOL_RUNWAY" >
+        <attr name="Y" value="0.0040" />
+        <attr name="Length" value="25000.0" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="Orientation" value="30.0" />
+        <attr name="X" value="0.0070" />
+      </mapItem>
+      <mapItem index="24" type="A661_ITEM_STYLE" >
+        <attr name="ItemStyleSet" value="2" />
+      </mapItem>
+      <mapItem index="25" type="A661_SYMBOL_OVAL" >
+        <attr name="Y" value="0.0" />
+        <attr name="AxisRatio" value="0.5" />
+        <attr name="EndFlag" value="A661_FALSE" />
+        <attr name="Orientation" value="30.0" />
+        <attr name="X" value="-0.0020" />
+        <attr name="Radius" value="12.0" />
+        <attr name="FillStyleIndex" value="0" />
+      </mapItem>
+  </mapItemList>
+  </layer>
+</maps>

@@ -1,0 +1,21 @@
+<cockpit>
+   <DFFiles>
+      <df path="FocusLinkManagement.xml" />
+   </DFFiles>
+   <windows>
+      <windowDef name="Window1" width="10000" height="10000" x="0" y="0" />
+      <windowDef name="Window2" width="10000" height="10000" x="10000" y="0" />
+   </windows>
+   <configs border="255,255,255" borderWidth="3">
+      <display id="1" name="double" width="20000" height="10000" defaultLayout="1">
+         <layout name="layout" id="1">
+            <window name="Window1">
+               <layer layerID="1" />
+            </window>
+            <window name="Window2" >
+               <layer layerID="2" />
+            </window>
+         </layout>
+      </display>
+   </configs>
+</cockpit>
