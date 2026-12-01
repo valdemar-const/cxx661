@@ -74,3 +74,36 @@ options = [
 package = "GTest"              # -> find_package(GTest): targets GTest::gtest GTest::gtest_main
 version = "1.18.0"
 options = ["BUILD_GMOCK=OFF", "INSTALL_GTEST=OFF"]
+
+# Lua 5.4.9 — the official tarball (https://www.lua.org/ftp/lua-5.4.9.tar.gz), fetched
+# by `cpm add lua <url> --version 5.4.9` into the pantry. The archive has no
+# CMakeLists.txt: the source is only downloaded (DOWNLOAD_ONLY) and built by the
+# custom recipe lua.cmake (post hook) -> static library target lua::lua.
+# When the pantry has no copy, bootstrap.cmake registers the direct download of
+# the official tarball as the last tier (sha256 2335b6c5...c6fb8e6).
+[dep.lua]
+package = "lua"                # -> find_package(lua): target lua::lua (lua.cmake)
+version = "5.4.9"
+download_only = true
+post = "lua.cmake"
+
+# sol2 3.5.0 (v3.5.0, the current release; MIT) — header-only C++17/20 bindings for
+# Lua 5.4. Its own CMakeLists builds its own Lua, so only the headers are used:
+# the post hook declares the interface target sol2::sol2 over <archive>/include.
+[dep.sol]
+package = "sol"                # -> find_package(sol): target sol2::sol2 (sol.cmake)
+version = "3.5.0"
+download_only = true
+post = "sol.cmake"
+
+# nlohmann/json 3.12.0 (MIT): the JSON parser of the RPC layer and of the tests.
+[dep.nlohmann_json]
+package = "nlohmann_json"      # -> find_package(nlohmann_json 3.12): target nlohmann_json::nlohmann_json
+version = "3.12.0"
+options = ["JSON_BuildTests=OFF", "JSON_Install=OFF"]
+
+# RapidFuzz 3.3.3 (MIT): fuzzy comparison of names for the "did you mean" hints.
+[dep.rapidfuzz]
+package = "rapidfuzz"          # -> find_package(rapidfuzz): target rapidfuzz::rapidfuzz
+version = "3.3.3"
+options = ["RAPIDFUZZ_BUILD_TESTING=OFF", "RAPIDFUZZ_BUILD_BENCHMARKS=OFF", "RAPIDFUZZ_BUILD_FUZZERS=OFF", "RAPIDFUZZ_INSTALL=OFF"]

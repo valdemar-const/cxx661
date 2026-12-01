@@ -14,6 +14,7 @@
 #include <wx/frame.h>
 #include <wx/timer.h>
 
+#include "arinc661/editor/dispatch.h"
 #include "arinc661/wx/export.h"
 
 class wxAuiManagerEvent;
@@ -108,6 +109,15 @@ ARINC661_UI_WX_API void showAbout(wxWindow* parent, const std::string& program);
 
 /// Version of the toolkit ("0.3.0").
 ARINC661_UI_WX_API std::string_view toolkitVersion();
+
+/// The main thread queue of the command layer for wxWidgets: a task posted
+/// from another thread (the script worker, the management server) runs on
+/// the main thread through wxApp::CallAfter (thread-safe); a task posted on
+/// the main thread runs at once.
+class ARINC661_UI_WX_API WxMainThreadQueue final : public editor::MainThreadQueue {
+public:
+    void post(std::function<void()> task) override;
+};
 
 /// Base window of the three programs: a wxFrame whose client area is laid
 /// out by a wxAuiManager. Tool bars and panes are added with addToolBar()

@@ -103,6 +103,15 @@ set(INSTALL_GTEST OFF CACHE BOOL "")
 
 include("${J661_SOURCE_DIR}/build/cmake/modules/3rdparty/3rdparty.cmake")
 
+# Lua 5.4.9 is taken from the official tarball (`cpm add lua <url> --version 5.4.9`
+# packs it into the pantry). The generated engine knows the pantry copy only; this
+# adds the direct download of the same tarball as the last source tier, used on a
+# machine whose pantry has no copy (with -DCPM_FETCH=ON, like every network tier).
+# The sources are then built by the custom recipe modules/3rdparty/lua.cmake.
+cpm_declare_fallback(KEY lua TIER tar WHEN CPM_FETCH
+    URL https://www.lua.org/ftp/lua-5.4.9.tar.gz
+    HASH SHA256=2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6)
+
 # ---------------------------------------------------------------------------
 # Helpers for j661 targets
 # ---------------------------------------------------------------------------

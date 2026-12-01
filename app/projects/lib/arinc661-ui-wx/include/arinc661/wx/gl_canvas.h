@@ -77,6 +77,8 @@ public:
     [[nodiscard]] wxImage captureImage();
     /// Writes the current picture (after a frame) to a PNG file.
     bool savePicture(const std::filesystem::path& file);
+    /// The current picture as PNG bytes (the screenshot command of the API).
+    bool pictureToPng(std::string& png, int& width, int& height);
     /// Viewport (pixels, relative to the canvas) of a layer.
     [[nodiscard]] wxRect layerRect(const Layer& layer) const;
     /// Layer units under a client point of the layer's rectangle.
@@ -95,6 +97,8 @@ public:
     std::function<void(Layer& layer, Widget& widget)> onDragStarted;
     /// A widget was dragged (or nudged) to a new position (1/100 mm).
     std::function<void(Layer& layer, Widget& widget, std::int64_t x, std::int64_t y)> onDragged;
+    /// The drag (or the nudge) is over: the editor closes the history entry of the move.
+    std::function<void(Layer& layer, Widget& widget)> onDragEnded;
     /// Fired after each painted frame (screenshot logic).
     std::function<void(std::uint64_t frame)> onFrame;
     /// The pointer moved: the layer under it (nullptr: outside) and the layer units.

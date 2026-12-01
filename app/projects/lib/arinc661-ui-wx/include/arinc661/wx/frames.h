@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
-#include <set>
 #include <vector>
 
 #include <wx/aui/auibar.h>
@@ -21,7 +20,12 @@
 #include "arinc661/core/config.h"
 #include "arinc661/core/model.h"
 #include "arinc661/core/runtime.h"
+#include "arinc661/editor/editor.h"
 #include "arinc661/net/transport.h"
+#include "arinc661/rpc/api.h"
+#include "arinc661/rpc/server.h"
+#include "arinc661/script/runtime.h"
+#include "arinc661/wx/api_panels.h"
 #include "arinc661/wx/app_support.h"
 #include "arinc661/wx/export.h"
 #include "arinc661/wx/gl_canvas.h"
@@ -140,32 +144,30 @@ private:
 // the Definition File editor
 // ---------------------------------------------------------------------------
 
-/// One opened Definition File of the editor: a tab with the canvas of one
-/// of its layers, and the undo/redo stacks (snapshots of a layer).
+/// One opened Definition File of the editor: the notebook page with the
+/// canvas of its shown layer. The document itself (file, layers, modified
+/// flag, history) lives in the session of the command layer; the frame
+/// changes it only through the registry.
 struct EditorTab {
-    /// A layer as it was before a change.
-    struct Snapshot {
-        LayerId layer{0};
-        Layer content;
-        WidgetId selected{0}; // selected widget at the time of the snapshot
-    };
-
-    wxWindow* page{nullptr};       // the notebook page (info strip + canvas)
-    wxStaticText* info{nullptr};   // "Layer ... 10000 x 10000"
+    wxWindow* page{nullptr};            // the notebook page (info strip + canvas)
+    wxStaticText* info{nullptr};        // "Layer ... 10000 x 10000"
     LayerCanvas* canvas{nullptr};
-    std::filesystem::path file;
-    std::string name;              // DF name ("Default" for a new file)
-    std::set<LayerId> layerIds;    // the layers of this Definition File
-    LayerId shownLayer{0};         // the layer drawn in the canvas
-    bool modified{false};
-    std::vector<Snapshot> undo;
-    std::vector<Snapshot> redo;
+    editor::Document* doc{nullptr};     // owned by EditorSession
 };
 
 /// The Definition File editor ("ARINC 661 Editor"): a tool bar (files, undo,
 /// grid, zoom, snapshot, run), dockable panes for the widget tree (with its
 /// filter) and the properties, a tab per Definition File with the canvas of
 /// one of its layers, the output table and a status bar (cursor, zoom).
+class WxMainThreadQueue;
+
+/// The Definition File editor ("ARINC 661 Editor"): a tool bar (files, undo,
+/// grid, zoom, snapshot, run), dockable panes for the widget tree (with its
+/// filter), the properties, the history of changes, the output table and the
+/// Lua console, a tab per Definition File with the canvas of one of its
+/// layers, and a status bar (cursor, zoom, API address). Every change goes
+/// through the command layer (arinc661-editor-core): the menus and the mouse
+/// use the same commands as the Lua scripts and the local management server.
 class ARINC661_UI_WX_API EditorFrame final : public AuiFrame {
 public:
     EditorFrame(const EditorConfig& config, const StartupOptions& startup);
@@ -186,12 +188,30 @@ private:
     void loadRecent();
     void saveRecent();
 
+    // --- the command layer ------------------------------------------------------
+    /// Runs a command of the registry for the user; a failure goes to the Output pane.
+    editor::CommandResult run(std::string_view name, editor::Value args = editor::Value::object());
+    /// The session changed (GUI, script or server): the windows follow.
+    void onChanged(const editor::ChangeNotice& notice);
+    /// Tree, canvas, properties, titles, history and tools after any change of the current document.
+    void refreshAfterChange();
+    /// The local management server: start, stop, the address in the status bar.
+    void startServer();
+    void stopServer();
+    void applySettings();
+    void openSettings();
+    void runConsoleScript(const std::string& source);
+    /// J661_SMOKE=rpc: the server answered hello, describe, a script, an error with a hint, a screenshot.
+    void smokeRpc();
+
     EditorTab* currentTab() const;
     EditorTab* tabForPage(wxWindow* page) const;
-    EditorTab* addTab(const std::filesystem::path& file, const std::string& name, bool modified);
+    EditorTab* tabForDocument(const editor::Document* doc) const;
+    EditorTab* tabForLayer(LayerId layer) const;
+    EditorTab* addTab(editor::Document& doc);
     /// Closes a document (asks to save when `askToSave`); false when cancelled.
     bool closeTab(EditorTab& tab, bool askToSave);
-    /// After the page of a document disappeared: forget it, show the welcome page if none is left.
+    /// After the page of a document disappeared: the document is closed, the welcome page shows if none is left.
     void afterTabClosed(EditorTab* tab);
     void detachTab(EditorTab& tab);
     void activateTab(EditorTab* tab);
@@ -201,14 +221,14 @@ private:
 
     bool save(EditorTab& tab, bool saveAs);
     bool saveSnapshot(EditorTab& tab);
-    void markModified(EditorTab& tab, bool modified);
     void refreshTree(EditorTab& tab);
     void showLayer(EditorTab& tab, const Layer& layer);
     void updateInfo(EditorTab& tab);
-    void pushUndo(EditorTab& tab, const Layer& layer);
     void undo(EditorTab& tab);
     void redo(EditorTab& tab);
     void updateUndoTools();
+    /// Whether a script runs: the user cannot edit meanwhile (the script's entry stays whole).
+    bool editingBlocked();
 
     void onTreeSelection(const Layer* layer, const Widget* widget);
     void onWidgetClicked(EditorTab& tab, const Layer* layer, const Widget* widget);
@@ -217,9 +237,9 @@ private:
     void addLayer(EditorTab& tab);
     /// `where`: 0 under, 1 before, 2 after, 3 delete the sibling.
     void addWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where);
-    /// Creates a widget of a given type (what the chooser returns).
-    void createWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where,
-                      const std::string& type);
+    /// Creates a widget of a given type (what the chooser returns); returns its identifier.
+    WidgetId createWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where,
+                          const std::string& type);
     /// J661_SMOKE=edit: the editing paths without a user.
     void smokeEdit();
     /// J661_SMOKE=layout: the saved layout must show every pane again.
@@ -230,6 +250,7 @@ private:
     void onPropertyEdited(EditorTab& tab, const Widget* widget, const std::string& name, const std::string& rawText);
     void onDragStarted(EditorTab& tab, Layer& layer, Widget& widget);
     void onDragged(EditorTab& tab, Layer& layer, Widget& widget, std::int64_t x, std::int64_t y);
+    void onDragEnded(EditorTab& tab, Layer& layer, Widget& widget);
     void setGrid(bool shown);
     void setSnap(bool snap);
     void setZoom(double factor);
@@ -250,6 +271,8 @@ private:
     LogPanel* log_{nullptr};
     WidgetTreePanel* tree_{nullptr};
     PropertyPanel* properties_{nullptr};
+    HistoryPanel* history_{nullptr};
+    ConsolePanel* console_{nullptr};
     wxAuiNotebook* notebook_{nullptr};
     wxPanel* welcome_{nullptr};
     wxAuiToolBar* toolBar_{nullptr};
@@ -259,6 +282,15 @@ private:
     std::vector<std::filesystem::path> recentFiles_;
     bool snapToGrid_{false};
     bool showGrid_{false};
+    bool dragging_{false}; // a drag (or nudge) records its entry: the view is refreshed at its end
+    // the command layer and its front ends
+    std::unique_ptr<editor::EditorSession> session_;
+    editor::CommandRegistry registry_;
+    editor::AppSettings settings_;
+    std::unique_ptr<WxMainThreadQueue> queue_;
+    std::unique_ptr<script::ScriptRuntime> script_;
+    std::unique_ptr<rpc::ApiDispatcher> api_;
+    std::unique_ptr<rpc::RpcServer> server_;
 };
 
 } // namespace arinc661::wxui

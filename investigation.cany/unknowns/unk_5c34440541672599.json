@@ -1,0 +1,14 @@
+{
+  "id": "unk_5c34440541672599",
+  "revision": 2,
+  "question": "Language of the texts facing agents and the History panel (Russian as in the request's examples, or English like the rest of the GUI)?",
+  "severity": "low",
+  "domain": "features",
+  "status": "resolved",
+  "probes": [
+    "Ask the person"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Decided: Russian for the texts facing the person and the agents (messages, hints, 'возможно, вы имели в виду', the History descriptions) as in the request's examples; identifiers (commands, widget types, parameter names) stay as in the standard. The person can ask for English."
+}

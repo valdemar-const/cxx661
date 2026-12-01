@@ -17,6 +17,9 @@ endif()
 find_package(arinc661-core  REQUIRED)
 find_package(arinc661-net   REQUIRED)
 find_package(arinc661-render REQUIRED)
+find_package(arinc661-editor-core REQUIRED)   # the command layer, the history, the settings (editor)
+find_package(arinc661-script REQUIRED)        # Lua console of the editor
+find_package(arinc661-rpc    REQUIRED)        # local management server of the editor
 
 j661_system_headers(spdlog wxcore wxbase wxgl wxaui wxadv wxpropgrid)
 if(TARGET PkgConfig::GTK3)
@@ -25,6 +28,7 @@ endif()
 
 j661_add_library(arinc661_ui_wx ARINC661_UI_WX
     ALIAS arinc661::ui-wx
+    include/arinc661/wx/api_panels.h
     include/arinc661/wx/app_support.h
     include/arinc661/wx/export.h
     include/arinc661/wx/frames.h
@@ -33,6 +37,7 @@ j661_add_library(arinc661_ui_wx ARINC661_UI_WX
     include/arinc661/wx/panels.h
     include/arinc661/wx/rasterizer.h
     include/arinc661/wx/theme.h
+    src/api_panels.cpp
     src/app_support.cpp
     src/client_frame.cpp
     src/editor_frame.cpp
@@ -49,6 +54,9 @@ target_link_libraries(arinc661_ui_wx PUBLIC
     arinc661::core
     arinc661::net
     arinc661::render
+    arinc661::editor-core
+    arinc661::script
+    arinc661::rpc
     spdlog::spdlog
     wx::core wx::base wx::gl wx::aui wx::adv wx::propgrid)
 if(TARGET PkgConfig::GTK3)

@@ -1,0 +1,14 @@
+{
+  "id": "unk_a402d14fa7879ec0",
+  "revision": 2,
+  "question": "Which MCP protocol version and transport do the person's agents speak with a stdio shim (newline-delimited JSON-RPC, protocolVersion 2024-11-05 / 2025-03-26 / 2025-06-18)?",
+  "severity": "low",
+  "domain": "features",
+  "status": "resolved",
+  "probes": [
+    "Check the opencode MCP client documentation for the accepted protocol versions"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Resolved from the opencode V2 docs (https://opencode.ai/docs/mcp-servers): a local server is `mcp.servers.<name>` with type local and a command; the client probes the 2026-07-28 revision first, so the config sets protocol = legacy for the classic initialize handshake. The shim speaks newline-delimited JSON-RPC over stdio and answers initialize with the requested version among 2024-11-05, 2025-03-26, 2025-06-18 (default 2025-06-18); its instructions field carries hello. Tested by piping initialize/tools/list/tools/call into the shim against a running editor."
+}

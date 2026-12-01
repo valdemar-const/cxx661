@@ -1,22 +1,26 @@
 # j661 — инструментарий ARINC 661 на C++23
 
-Порт Java-инструментария ARINC 661 (`~/toolchains/j661fx`, j661 1.8.3b4) на современный
-C/C++ стек: три программы — **сервер** (симулятор кабинной системы отображения, CDS),
-**клиент** (тестовое приложение UA, шлёт команды виджетам) и **редактор** файлов
-определений (DF), с общей библиотекой бизнес-логики, отделённой от интерфейса.
+Это порт Java-инструментария ARINC 661 (`~/toolchains/j661fx`, j661 1.8.3b4) на современный
+C/C++ стек. В нём три программы. **Сервер** — симулятор CDS, системы отображения кабины.
+**Клиент** — тестовое приложение UA. Оно шлёт команды виджетам. **Редактор** правит файлы
+определений (DF). Все программы используют общую библиотеку бизнес-логики. Библиотека не
+зависит от интерфейса.
 
 | Слой | Что это | Технологии |
 |---|---|---|
 | `projects/lib/arinc661-core` | модель (слои, виджеты, символы, картинки, таблицы цветов и шрифтов), каталог виджетов ARINC 661 (Supplements 2–8), чтение/запись DF XML, двоичный протокол UA ↔ CDS (Part 1, 4.5.4), среда выполнения CDS, конфигурация `.properties` | pugixml, tomlplusplus, spdlog |
 | `projects/lib/arinc661-net` | TCP-сервер, UDP, TCP/UDP-клиенты, кадрирование сообщений | Boost.Asio |
-| `projects/lib/arinc661-gl` | **реентерабельный glad** (режим `MX`: указатели функций — поля структуры `GladGLContext`, не глобалы), OpenGL 3.3 Core | glad 2.0.8 из кладовой cpm |
+| `projects/lib/arinc661-gl` | **реентерабельный glad** (режим `MX`: указатели функций — поля структуры `GladGLContext`, не глобальные переменные), OpenGL 3.3 Core | glad 2.0.8 из кладовой cpm |
 | `projects/lib/arinc661-render` | отрисовка слоёв/виджетов в OpenGL 3.3 Core | glm, spdlog |
-| `projects/lib/arinc661-ui-wx` | окна, панели, канва `wxGLCanvas`, растеризация текста и картинок через wxWidgets | wxWidgets 3.3.4 |
+| `projects/lib/arinc661-editor-core` | **слой команд** редактора: реестр команд над открытым DF (имя, параметры с типами, описание, пример), история изменений (undo/redo/goto, скрипт — одна запись), подсказки «возможно, вы имели в виду», настройки приложения (TOML) | nlohmann_json, rapidfuzz |
+| `projects/lib/arinc661-script` | **Lua внутри редактора**: каждая команда — Lua-функция с тем же именем; песочница без os/io/require/load/debug/package, лимиты инструкций, времени и памяти; команды уходят в основной поток через очередь | Lua 5.4.9 (официальный архив tar, свой рецепт), sol2 3.5.0 |
+| `projects/lib/arinc661-rpc` | **локальный сервер управления**: JSON-RPC 2.0 over HTTP на 127.0.0.1 (hello, help, describe, eval_script, screenshot и любая команда по имени) | Boost.Asio, nlohmann_json |
+| `projects/lib/arinc661-ui-wx` | окна, панели, область рисования `wxGLCanvas`, растеризация текста и картинок через wxWidgets; панели History и Console, диалог настроек | wxWidgets 3.3.4 |
 | `projects/bin/j661-server`, `j661-client`, `j661-editor` | тонкие `main.cpp`: конфигурация → окно | — |
 
 Компилятор — **gcc 15** (`~/toolchains/gcc-15.1.0-x86_64`), стандарты **C++23 / C17**.
-Зависимости подключаются через **cpm** (`build/cmake/modules/3rdparty/deps.toml`).
-Код кроссплатформенный: тот же CMake-проект собирается под Win32 (MSVC или MinGW).
+Зависимости приходят через **cpm** (`build/cmake/modules/3rdparty/deps.toml`).
+Проект собирают и под Linux, и под Win32 (MSVC или MinGW): код не зависит от платформы.
 
 ## Структура
 
@@ -25,8 +29,9 @@ CMakeLists.txt                  project(j661) → include(build/cmake/main.cmake
 build/cmake/main.cmake          подключает bootstrap и добавляет все подпроекты
 build/cmake/bootstrap.cmake     стандарты, cpm-движок, Find-модули, хелперы целей
 build/cmake/modules/            Find<arinc661-*>.cmake для своих библиотек
-build/cmake/modules/3rdparty/   cpm init / cpm generate: deps.toml, 3rdparty.cmake, Find<dep>.cmake
+build/cmake/modules/3rdparty/   cpm init / cpm generate: deps.toml, 3rdparty.cmake, Find<dep>.cmake, рецепты lua.cmake / sol.cmake
 projects/lib/*/                 самостоятельные проекты CMake (библиотеки)
+tools/mcp-shim/mcp_shim.py      MCP-шим (Python, стандартная библиотека): stdio → порт редактора
 projects/bin/*/                 самостоятельные проекты CMake (исполняемые файлы)
 config/                         конфигурация образца оригинала (.properties, DefGraphics, DefPictures, LookAndFeel)
 sampleFiles/                    образцы DF и окон оригинала (ARINC_WidgetSet1.xml, simpleWindow.xml, …)
@@ -34,12 +39,12 @@ docs/                           ARINC 661 Part 1 Supplement 8 и ARINC 661-5 (PD
 tools/gen_widget_catalog.py     генератор каталога виджетов из arincWidgets.xml
 ```
 
-Каждый подпроект — законченный CMake-проект: свои зависимости он берёт обычным
+Каждый подпроект — самостоятельный CMake-проект. Свои зависимости он запрашивает обычным
 `find_package(Boost 1.91 REQUIRED)`, `find_package(wxWidgets REQUIRED)`,
-`find_package(arinc661-core REQUIRED)` и т.п. Поиск сторонних пакетов переопределяет
-cpm (локальный архив из `$CPM_PRELOAD` → git-тег → tarball), поиск своих библиотек —
-локальные Find-модули (в корневой сборке цель уже есть, в одиночной — `add_subdirectory`).
-Поэтому любой подпроект собирается и сам по себе:
+`find_package(arinc661-core REQUIRED)` и т.п. Сторонние пакеты ищет cpm (локальный архив
+из `$CPM_PRELOAD` → git-тег → tarball). Свои библиотеки ищут локальные Find-модули (в
+корневой сборке цель уже есть, в одиночной — `add_subdirectory`). Поэтому любой подпроект
+можно собрать отдельно:
 
 ```sh
 cmake -S projects/bin/j661-server -B out/server -G Ninja && cmake --build out/server
@@ -49,7 +54,7 @@ cmake -S projects/bin/j661-server -B out/server -G Ninja && cmake --build out/se
 
 Что нужно: CMake ≥ 3.28, Ninja, gcc 15 (или другой C++23-компилятор), Python 3 + Jinja2
 (генератор glad), утилита `cpm` и её кладовая (`cpm env`). В Linux для wxWidgets нужны
-dev-пакеты GTK 3 (в ALT: `libgtk+3-devel`; в Debian/Ubuntu: `libgtk-3-dev`).
+dev-пакеты GTK 3: `libgtk+3-devel` в ALT, `libgtk-3-dev` в Debian и Ubuntu.
 
 ```sh
 # gcc из ~/toolchains, пресет «gcc-15» (Release, Ninja)
@@ -69,9 +74,9 @@ GTK там не нужен (порт wxMSW). В `CMakePresets.json` можно �
 переменную окружения, как в пресете `gcc-15`.
 
 **GTK3 без root.** Если dev-пакеты GTK 3 недоступны, `bootstrap.cmake` подхватит
-`.local-sdk/gtk3/` (заголовки и `.pc`-файлы, развёрнутые из RPM/DEB-пакетов дистрибутива
-рядом с системными `.so`), как только в системе нет `gtk+-3.0`. Такой SDK лежит в этой
-папке для машины, где собирался проект; на другой машине он не нужен.
+`.local-sdk/gtk3/` (заголовки и файлы `.pc` из RPM/DEB-пакетов дистрибутива
+рядом с системными `.so`), если в системе нет `gtk+-3.0`. Такой SDK есть в этой папке
+на машине, где собирали проект; на другой машине он не нужен.
 
 ## Зависимости (cpm)
 
@@ -82,9 +87,12 @@ cpm requires add <name>           # записать её в deps.toml и пер
 cpm generate .                    # только перегенерировать
 ```
 
-Подключены: wxWidgets 3.3.4, Boost 1.91 (Asio), pugixml 1.16, tomlplusplus 3.4, glad 2.0.8,
-glm 1.0.2, spdlog 1.17, GTest 1.18. Опции сборки сторонних проектов задаются в
-`bootstrap.cmake` (до `find_package`) и продублированы в `deps.toml`.
+Проект использует wxWidgets 3.3.4, Boost 1.91 (Asio), pugixml 1.16 и tomlplusplus 3.4.
+Также glad 2.0.8, glm 1.0.2, spdlog 1.17, GTest 1.18, nlohmann_json 3.12, rapidfuzz 3.3.3 и
+sol2 3.5.0 (`cpm add`, заголовочный, MIT). Lua 5.4.9 — официальный архив tar
+`https://www.lua.org/ftp/lua-5.4.9.tar.gz` в кладовой cpm (`DOWNLOAD_ONLY`); рецепт
+`lua.cmake` собирает из него статическую `lua::lua`. Модули os, io и package в неё не входят.
+Опции сборки сторонних проектов лежат в `bootstrap.cmake` (до `find_package`) и в `deps.toml`.
 
 ## Запуск
 
@@ -95,17 +103,18 @@ out/gcc-15/bin/j661-editor                                   # пустой ре
 out/gcc-15/bin/j661-editor sampleFiles/ARINC_WidgetSet1.xml # открыть DF
 ```
 
-Без `--config` берётся `config/arincWindowClient1.properties` из рабочей папки или рядом
-с программой (`<программа>/../../config/` в дереве сборки). Редактор тоже читает этот файл
-(графика, картинки, supplement), а свободный аргумент `.xml` открывает как DF.
+Если параметр `--config` не задан, программа берёт `config/arincWindowClient1.properties` из рабочей папки
+или рядом с исполняемым файлом (`<программа>/../../config/` в дереве сборки). Редактор
+тоже читает этот файл (графика, картинки, supplement). Свободный аргумент `.xml` он
+открывает как DF.
 
-Общий параметр **`--screenshot file.png`**: программа стартует как обычно, рисует ~120 кадров,
-сохраняет картинку всех своих окон в PNG и завершается; окна при этом не забирают фокус
-(в Windows — ещё и позади остальных). `--frames N` меняет число кадров.
+Общий параметр **`--screenshot file.png`**. Программа стартует, как обычно, и рисует ~120
+кадров. Затем она сохраняет картинку всех своих окон в PNG и завершает работу. Окна при
+этом не забирают фокус (в Windows — ещё и позади остальных). `--frames N` меняет число кадров.
 
 ### Конфигурация (`.properties` оригинала)
 
-Ключи те же, что у эталонного инструментария (`config/arincWindowClient1.properties`):
+Ключи совпадают с ключами эталона (`config/arincWindowClient1.properties`):
 
 ```properties
 graphics=DefGraphics.xml          # таблица цветов, шрифтов, стилей линий, клиппингов
@@ -133,28 +142,29 @@ dfs=../sampleFiles/ARINC_WidgetSet1.xml          # список DF через «
 client.windowLayerSet=../sampleFiles/windowLayoutsLayers.xml   # необязательно (клиент)
 ```
 
-Тот же файл в форме TOML (`supplement = 6`, `[network]` не нужен: ключи без точки —
-простые, `server.windows` → `[server] windows = …`) тоже читается.
+Программа читает и тот же файл в форме TOML (`supplement = 6`, `[network]` не нужен:
+ключи без точки — простые, `server.windows` → `[server] windows = …`).
 
 ### Протокол
 
 Сообщение — последовательность блоков слоёв (ARINC 661 Part 1, 4.5.4):
 `A661_BEGIN_BLOCK (0xB0) | LayerIdent (uchar) | ContextNumber (ushort) | BlockSize (ulong) |
-{Command}+ | A661_END_BLOCK (0xD0) | UnusedPad (24)`; команда — `CommandId (ushort) |
-CommandSize (ushort) | содержимое`. Команды: `A661_CMD_SET_PARAMETER` (0xCA02),
+{Command}+ | A661_END_BLOCK (0xD0) | UnusedPad (24)`. Команда — `CommandId (ushort) |
+CommandSize (ushort)` и тело. Команды: `A661_CMD_SET_PARAMETER` (0xCA02),
 `A661_CMD_UA_REQUEST` (0xCA03), `A661_NOTIFY_WIDGET_EVENT` (0xCC01),
-`A661_NOTIFY_LAYER_EVENT` (0xCC02), `A661_NOTIFY_EXCEPTION` (0xCC03); запросы слоя
+`A661_NOTIFY_LAYER_EVENT` (0xCC02), `A661_NOTIFY_EXCEPTION` (0xCC03). Запросы слоя:
 `A661_REQ_LAYER_ACTIVE/INACTIVE` (0xDA01/0xDA02), `A661_REQ_FOCUS_ON_WIDGET` (0xDA03),
-`A661_REQ_LAYER_VISIBLE` (0xDA04), `A661_REQ_CURSOR_ON_WIDGET` (0xDA05); ошибки
+`A661_REQ_LAYER_VISIBLE` (0xDA04), `A661_REQ_CURSOR_ON_WIDGET` (0xDA05). Ошибки:
 `A661_ERR_BAD_COMMAND … A661_ERR_EXTEND_ABORTED` (0xF001…0xF008). Структуры параметров
-(4.5.4.5) и идентификаторы (4.6) — в `arinc661/core/protocol.h`; идентификаторы каждого
-виджета, его сообщения и события — в сгенерированном каталоге `catalog_data.*`.
+(4.5.4.5) и идентификаторы (4.6) лежат в `arinc661/core/protocol.h`. Идентификаторы
+каждого виджета, его сообщения и события лежат в `catalog_data.*`; этот файл генерирует скрипт.
 
 ## Каталог виджетов
 
-`catalog_data.h/.cpp` генерируется из `arincWidgets.xml` эталонной реализации (таблицы
-Part 1, раздел 3 и 4.6): 85 виджетов, 911 параметров, 73 события, 33 ключевого слова
-протокола, с диапазонами supplement. Перегенерация:
+Скрипт `tools/gen_widget_catalog.py` читает `arincWidgets.xml` эталона (таблицы Part 1,
+раздел 3 и 4.6) и записывает `catalog_data.h/.cpp`. Каталог содержит 85 виджетов, 911
+параметров, 73 события, 33 ключевого слова протокола. У каждого элемента есть диапазон
+supplement. Повторный запуск:
 
 ```sh
 python3 tools/gen_widget_catalog.py \
@@ -163,30 +173,175 @@ python3 tools/gen_widget_catalog.py \
     projects/lib/arinc661-core/src/catalog_data.cpp
 ```
 
+## Слой команд, Lua, локальный сервер управления, MCP
+
+Редактор `j661-editor` при запуске открывает локальный порт (если `[rpc].enabled`) и пишет
+адрес в панель Output, на страницу приветствия и в строку состояния. Человек (панель Console),
+Lua-скрипты и агенты — MCP-шим и `curl` — используют **один API** — реестр команд над открытым DF.
+Меню и мышь редактора ходят через тот же реестр. Поэтому любое изменение попадает в одну историю.
+
+### 1. Команды (`arinc661-editor-core`)
+
+У каждой команды есть имя, параметры с типами, краткое описание и пример. Каталог виджетов
+задаёт допустимые значения (тип, перечислители `A661_*`, диапазон supplement). Разделы:
+`df` (new, open, save, close, list, current, validate), `layers` (list, get, add, set, delete),
+`widgets` (list, tree, get, add, move, delete, rename), `params` (list, get, set),
+`history` (list, goto, а также `undo`, `redo`, псевдоним `goto`), `help` (hello, help,
+describe), `screenshot`. Команда без аргументов отвечает своим описанием вместо ошибки.
+
+### 2. История
+
+Каждое изменение DF — запись: время, имя команды, понятное описание («виджет 25 переехал в слой 3»),
+параметры, состояния до/после. `undo()` и `redo()` работают с одной записью, `undo{n=3}` — с
+несколькими. `history.goto{index=i}` ведёт к любой записи. `history.list` — список с индексами
+и текущей позицией.
+
+Один запуск скрипта — одна запись; undo отменяет её целиком. Сохранение — тоже запись (видно,
+где файл сохранился). После открытия другого файла история начинается заново. Панель **History** показывает записи, текущую позицию (▶) и то, что вернёт redo (бледным цветом).
+Клик по строке ведёт к записи. Undo/Redo в меню и на панели инструментов работают через эту же историю.
+
+### 3. Lua (`arinc661-script`)
+
+Привязка к C++ — **sol2 3.5.0**: заголовочная (MIT), работает под gcc-15 и MSVC, поддерживает
+Lua 5.4. `state_view` открывает только нужные стандартные библиотеки и позволяет задать свой
+аллокатор памяти. LuaBridge и selene не дают ничего сверх этого.
+
+Каждая команда реестра —
+Lua-функция с тем же именем: `widget.add{layer=1, type="A661_PUSH_BUTTON"}`,
+`describe("A661_PUSH_BUTTON")`, `history.list()`. Песочница: без `os`, `io`, `require`, `load`,
+`debug`, `package` (их кода нет даже в библиотеке). Лимиты инструкций (`lua_sethook`), времени и
+памяти задают в `[script]`. Скрипт не трогает GUI: он идёт в основном потоке через очередь событий,
+а сам работает в рабочем потоке. `print` и ошибки (файл, строка, текст) попадают в лог выполнения.
+В Lua `goto` — ключевое слово языка: пишите `history["goto"]{index=0}` или `_G["goto"]{index=0}`.
+
+### 4. Сервер (`arinc661-rpc`)
+
+JSON-RPC 2.0 over HTTP на `127.0.0.1` (Boost.Asio, nlohmann_json). Если порт занят, сервер
+берёт следующий из `fallback_ports`. Методы: `hello`, `help {topic}`, `describe {name}`,
+`eval_script {source}`, `screenshot {layer, rect, scale}`, а также любая команда реестра по
+имени (`widget.add` ...). Запросы обрабатывает поток GUI (через очередь); ответ идёт после выполнения.
+
+```sh
+curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"hello"}'
+curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
+     -d '{"jsonrpc":"2.0","id":2,"method":"eval_script","params":{"source":"df.new()\nlocal r = widget.add{layer=1, type=\"A661_PUSH_BUTTON\"}\nreturn r.data.id"}}'
+```
+
+### 5. Навигация по подсказкам
+
+Любой метод с пустыми или без аргументов отвечает обзором. У каждой ошибки есть `code`,
+`message` (что произошло), `hint` (что вызвать дальше), `suggest` («возможно, вы имели в виду» —
+до 3 имён по нечёткому совпадению команд, виджетов и параметров) и `next` (1–2 вероятных
+следующих вызова; после изменения DF — `undo()`). Ошибка типа параметра перечисляет допустимые
+значения или команду, которая их вернёт. Данные для подсказок дают реестр и каталог, отдельных текстов нет:
+
+```json
+{"ok":false,"code":"NOT_FOUND","message":"типа виджета 'A661_POP_BUTON' нет в каталоге (supplement 6); возможно, вы имели в виду A661_PUSH_BUTTON",
+ "hint":"перечень виджетов: widgets.list{filter=\"A661_POP_BUTON\"}","suggest":["A661_PUSH_BUTTON"],
+ "next":[{"call":"widgets.list{filter=\"A661_POP_BUTON\"}","why":"перечень виджетов"}]}
+```
+
+### 6. MCP-шим (`tools/mcp-shim/mcp_shim.py`)
+
+Это один Python-скрипт без зависимостей, кроме стандартной библиотеки. Он говорит по MCP через
+stdio и передаёт все вызовы на порт редактора. Инструменты: `eval_script`, `help`, `describe`,
+`screenshot` (ответ — текст JSON и картинка PNG). В `initialize` он возвращает то же приветствие
+в поле `instructions`. Адрес задают аргументом `--port`/`--url` или переменной
+`J661_RPC_URL`/`J661_PORT` (по умолчанию `http://127.0.0.1:8661`). Токен — `--token`/`J661_TOKEN`.
+
+Подключение к opencode (кнопка «Copy MCP config» в Edit → Settings копирует готовую запись):
+
+```sh
+opencode mcp add j661-editor --global -- python3 /путь/к/app/tools/mcp-shim/mcp_shim.py --port 8661
+opencode mcp list
+```
+
+или в `~/.config/opencode/opencode.json(c)`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "j661-editor": {
+        "type": "local",
+        "command": ["python3", "/путь/к/app/tools/mcp-shim/mcp_shim.py", "--port", "8661"],
+        "protocol": "legacy"
+      }
+    }
+  }
+}
+```
+
+Проверка без агента: `python3 tools/mcp-shim/mcp_shim.py --hello`.
+
+### 7. Консоль
+
+Панель **Console** редактора — многострочный ввод Lua (выделение запускают отдельно), кнопка Run
+(Ctrl+Enter), лог с `print`, ошибками и подсказками. У неё тот же интерпретатор и те же функции, что
+у `eval_script`. Пока скрипт идёт, мышь не меняет документ (запись истории остаётся целой).
+
+### 8. Настройки
+
+Настройки лежат в `<config>/j661/settings.toml` (XDG_CONFIG_HOME / APPDATA; переменная
+`J661_SETTINGS` заменяет путь). Формат `.properties` оригинала тот же. Edit → Settings открывает
+диалог с этими полями и кнопкой «Copy MCP config».
+
+```toml
+[rpc]
+enabled = true
+host = "127.0.0.1"
+port = 8661
+fallback_ports = [8662, 8663, 8664, 8665]
+token = ""
+
+[script]
+dirs = []                        # каталоги, где скрипты могут открывать/сохранять файлы (пусто — корень приложения)
+instruction_limit = 100000000
+time_limit_ms = 2000
+call_timeout_ms = 5000
+```
+
+### 9. Проверка
+
+`ctest` проверяет реестр (описания, аргументы, подсказки), историю (undo, redo, n шагов, goto,
+скрипт одной записью, запись о сохранении), песочницу (запрет функций, лимиты инструкций, времени
+и памяти), разбор JSON-RPC (одиночный, пакет, ошибки) и сервер по настоящему HTTP (токен, занятый
+порт, перезапуск). Самопроверка без экрана:
+
+```sh
+J661_SMOKE=rpc out/default/bin/j661-editor --screenshot shots/rpc.png
+```
+
+команда открывает порт и вызывает hello и describe (с опечаткой — подсказка). Затем она
+открывает `sampleFiles/ARINC_WidgetSet1.xml` и выполняет скрипт (добавить виджет, изменить
+параметр, print), undo, redo, ошибку с подсказкой, снимок слоя. В Output пишется `smoke: rpc ok`.
+
 ## Cargo-мостик для Craft Anything
 
-Craft Anything умеет автоматически собирать и проверять только Cargo-проекты, поэтому рядом
-лежат `Cargo.toml`, `build.rs` и `src/main.rs`: `cargo build` вызывает CMake (gcc-15, если найден)
-и собирает `out/default/bin/*`, а исполняемый файл `j661` просто запускает настоящий
-`j661-server`, передавая ему все аргументы (включая `--screenshot`). Сам порт — чистый CMake/cpm;
-мостик можно удалить без последствий для проекта.
+Craft Anything автоматически собирает и проверяет только Cargo-проекты. Поэтому рядом лежат
+`Cargo.toml`, `build.rs` и `src/main.rs`. `cargo build` вызывает CMake (gcc-15, если он есть) и
+собирает `out/default/bin/*`. Исполняемый файл `j661` запускает настоящий `j661-server` и передаёт
+ему все аргументы (также `--screenshot`). Сам порт — чистый CMake/cpm; мостик можно удалить
+без последствий для проекта.
 
-## Что реализовано
+## Возможности порта
 
 * Конфигурация `.properties` оригинала (сервер, клиент, редактор), `network.xml`,
   `windowsLayersSet.xml`; графика (`graphicConfig`), картинки, символы, `cockpit.xml`.
 * Загрузка DF XML (`a661_df` → `a661_layer` → `a661_widget` → `model`/`arrayprop`/
-  `structprop`, расширения сохраняются), обратная запись DF (редактор).
-* Каталог виджетов Supplements 2–8 из эталонных определений; проверка значений при загрузке
-  и при изменении из протокола; перечислители (`A661_TRUE`, `A661_CENTER`, …).
-* Протокол Part 1 4.5.4: блоки, команды, все структуры параметров (включая массивы,
-  буферы параметров, `POS_XY`), обе записи байт (big/little-endian), уведомления об ошибках.
+  `structprop`; редактор сохраняет и расширения), обратная запись DF (редактор).
+* Каталог виджетов Supplements 2–8 из определений эталона. Загрузчик и протокол проверяют
+  значения. Перечислители: `A661_TRUE`, `A661_CENTER`, ….
+* Протокол Part 1 4.5.4: блоки, команды, все структуры параметров (также массивы, `POS_XY`
+  и буферы параметров), обе записи байт (big/little-endian), уведомления об ошибках.
 * Среда выполнения CDS: установка параметров, запросы слоя, фокус. События от нажатий: кнопки,
   переключатели, чекбоксы, multi-state, слайдеры, edit box, combo box, scroll list.
-* Отрисовка в OpenGL 3.3 Core через реентерабельный glad: панели (в т. ч. вкладки, маска,
-  трансляция, вращение, взаимоисключающие контейнеры, scroll panel), надписи (шрифты из
-  таблицы, поворот), кнопки всех видов, чекбоксы, слайдеры, edit box, combo box, scroll list,
-  векторные символы (все `A661_SYMBOL_DEFN_*`), картинки, графические примитивы (линия,
+* Отрисовка в OpenGL 3.3 Core через реентерабельный glad. Панели: вкладки, маска, трансляция,
+  вращение, контейнеры, которые показывают одного потомка, scroll panel. Надписи: шрифты из
+  таблицы, поворот. Кнопки всех видов, чекбоксы, слайдеры, edit box, combo box, scroll list.
+  Векторные символы (все `A661_SYMBOL_DEFN_*`), картинки, графические примитивы (линия,
   полярная линия, прямоугольник, треугольник, дуга круга/эллипса, корона, полилиния),
   numeric readout.
 * Сервер «ARINC 661 Server»: панель инструментов (Start/Stop слушателя, адрес канала,
@@ -197,33 +352,41 @@ Craft Anything умеет автоматически собирать и про�
   с историей, Connect/Disconnect, Clear), панели «Layers & widgets» (дерево с фильтром),
   элемент под тестом (заголовок, список сообщений/запросов с фильтром, содержание
   «Property | Value», «Add to outbox»), «Outbox» (очередь сообщений, Send/Remove/Clear)
-  и «Communication log» (отправленное/принятое).
-* Редактор «ARINC 661 Editor»: меню File / Edit / View / Runtime / Help с иконками и
-  клавишами (Ctrl+N/O/W/S, Ctrl+Z/Y, Del, Ctrl+F, Ctrl+G, Ctrl+0/-/+, F5/F6), панель
-  инструментов, причаливаемые панели «Widgets» (дерево с колонками Widget/Type/ID и
-  фильтром), «Properties» (группы Identification / Layout / Appearance / Parameters,
-  подсказка по выбранному параметру) и «Output» (таблица уровня/времени/источника,
-  фильтр по уровню, сохранение в файл), вкладки DF с кнопкой закрытия, окно приветствия
-  с последними файлами, строка состояния (координаты курсора в единицах слоя, масштаб).
-  На канве: выбор и перетаскивание виджетов (с привязкой к сетке), правая кнопка —
-  контекстное меню создания/удаления там, где кликнули, Ctrl+колесо — масштаб вокруг
-  курсора, средняя кнопка — прокрутка, стрелки — сдвиг выделенного виджета; Undo/Redo.
-  Диалог «New widget» — таблица типов с поиском и фильтром по категории.
-* Раскладка панелей (wxAUI, живое изменение размеров, прозрачная подсказка при
-  перетаскивании) запоминается между запусками (`~/.config/j661.conf` на Linux, в реестре
-  на Windows); View → Reset layout сразу возвращает расположение по умолчанию. Каждая
-  панель, включая центральную (вкладки DF редактора, элемент клиента), имеет постоянное
-  имя: раскладка, сохранённая предыдущей версией, не прячет панель, которой в ней нет.
-  Самопроверка: `J661_SMOKE=layout j661-editor --screenshot x.png` пишет в Output
-  «layout restored: … =true» (сохранённая раскладка, запись без центральной панели, сброс).
+  и «Communication log» — журнал обмена сообщениями с CDS.
+* Редактор «ARINC 661 Editor». Меню File / Edit / View / Runtime / Help: иконки и клавиши
+  (Ctrl+N/O/W/S, Ctrl+Z/Y, Del, Ctrl+F, Ctrl+G, Ctrl+0/-/+, F5/F6). Панель инструментов.
+  Причаливаемые панели: «Widgets» (дерево с колонками Widget/Type/ID и фильтром), «Properties»
+  (группы Identification / Layout / Appearance / Parameters, подсказка по параметру под
+  курсором) и «Output» (таблица уровня/времени/источника, фильтр по уровню, сохранение в файл).
+  Вкладки DF с кнопкой закрытия, окно приветствия с последними файлами, строка состояния
+  (координаты курсора в единицах слоя, масштаб).
+
+  На холсте: выбор и перетаскивание виджетов
+  (с привязкой к сетке). Правая кнопка открывает контекстное меню создания/удаления в точке
+  клика. Ctrl+колесо — масштаб вокруг курсора, средняя кнопка — прокрутка, стрелки — сдвиг
+  виджета под выделением; Undo/Redo. Диалог «New widget» — таблица типов с поиском и фильтром
+  по категории.
+* Слой команд с историей (панель History). Lua внутри редактора с песочницей (панель Console).
+  Локальный сервер управления JSON-RPC 2.0 over HTTP: hello, help, describe, eval_script,
+  screenshot, любые команды; подсказки «возможно, вы имели в виду» и «что вызвать дальше».
+  Настройки TOML с диалогом и кнопкой «Copy MCP config». MCP-шим на Python для агентов
+  (`tools/mcp-shim/mcp_shim.py`).
+* Редактор помнит раскладку панелей (wxAUI, живое изменение размеров, прозрачная подсказка при
+  перетаскивании) между запусками (`~/.config/j661.conf` на Linux, в реестре на Windows).
+  View → Reset layout сразу возвращает расположение по умолчанию. Каждая панель имеет
+  постоянное имя, также центральная (вкладки DF редактора, элемент клиента). Поэтому старая
+  раскладка не прячет панель, которой в ней нет. Самопроверка:
+  `J661_SMOKE=layout j661-editor --screenshot x.png` пишет в Output «layout restored: … =true»
+  (восстановление раскладки, запись без центральной панели, сброс).
 
 ## Отличия от оригинала и открытые вопросы
 
-* Внешний вид виджетов — нейтральный «кабинный» стиль; таблицы стилей Look and Feel
-  оригинала (Swing CSS, synth2, JavaFX CSS) не интерпретируются (список UI читается и выбирается, вид не меняет).
-* Не перенесены: Java-плагины (Scenario, Scripting, Debug Tools), редактор Set Background /
-  Convert / Align-Distribute / Settings, маски-клиппинги произвольной формы
-  (прямоугольные считаются), элементы карт (`A661_MAP*` рисуются как контейнеры), binary DF
-  (читается и пишется XML), анимации Supplement 6.
+* Внешний вид виджетов — нейтральный стиль кабины. Таблицы стилей Look and Feel оригинала
+  (Swing CSS, synth2, JavaFX CSS) редактор не интерпретирует. Список UI он читает и даёт выбрать
+  пункт, но вид от этого не меняет.
+* В порт не перенесли Java-плагины (Scenario, Scripting, Debug Tools) и редактор Set Background /
+  Convert / Align-Distribute / Settings. Маски-клиппинги работают только прямоугольные. Элементы
+  карт (`A661_MAP*`) — пока просто контейнеры. Для binary DF редактор читает и пишет XML.
+  Анимации Supplement 6 тоже ждут очереди.
 * Отрисовка — C++ (OpenGL), а не Swing/JavaFX; шрифты — системные через wxWidgets.
-* Java-специфика оригинала (модули, подключаемые jar, applet) не переносилась.
+* Java-специфику оригинала (модули, подключаемые jar, applet) не переносили.

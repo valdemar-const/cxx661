@@ -1,18 +1,20 @@
 # Brief
 
-**Question:** The person does not see the preview of the Definition File they create in the editor: find why the centre of the editor window (tabs and canvas) stays blank and fix it.
+**Question:** Add to j661 a command layer with history, embedded Lua, a local management server (JSON-RPC over HTTP) and an MCP shim; the editor GUI, scripts and agents share one API over the opened Definition File.
 
-**Purpose:** After the wxAUI refresh the editor lost its DF preview on the person's machine (second launch onwards); the screenshot checks never showed it because they draw the window off screen and skip the saved layout.
+**Purpose:** The person and any agent drive the editor through the same documented API: Lua functions and RPC methods with hints, history (undo/redo/goto), a Console, TOML settings, tests and a self-check.
 
 **Targets:**
-- app/projects/lib/arinc661-ui-wx (AuiFrame layout restore, editor/client centre panes)
-- ~/.config/j661.conf (saved layouts of the person, read-only evidence)
-- wxWidgets 3.3.4 framemanager.cpp (LoadPerspective, SafeSet)
+- app/projects/lib/arinc661-editor-core (new: command registry, session, history, suggestions, settings)
+- app/projects/lib/arinc661-script (new: Lua 5.4.9 from the official tarball + sol2 3.5.0, sandbox, limits, main-thread command queue)
+- app/projects/lib/arinc661-rpc (new: JSON-RPC 2.0 over HTTP on 127.0.0.1 with Boost.Asio, nlohmann_json)
+- app/projects/lib/arinc661-ui-wx (editor: History and Console panes, settings dialog, RPC start, screenshot provider, command layer instead of direct model edits)
+- app/tools/mcp-shim (new: stdlib-only Python MCP server over stdio forwarding to the editor port)
 
 **Constraints:**
-- Only write inside app/; the person's ~/.config/j661.conf is read-only evidence (copies under a temporary XDG_CONFIG_HOME were used for the tests)
-- Keep wxWidgets 3.3.4 + wxAUI; no change to the business logic
-- Every executable keeps --screenshot; the Cargo bridge keeps building
-- Interactive checks must not disturb the person: short runs, killed afterwards
+- Their request first: C++23/C17, gcc-15, wxWidgets 3.3.4, cpm for every dependency (Lua from the official tarball via DOWNLOAD_ONLY + custom CMake recipe, sol2 via `cpm add`), cross-platform (Win32/MSVC)
+- Only write inside app/; nothing inside ~/toolchains/j661fx is opened, read or run (clean room)
+- Command layer free of wxWidgets and Lua; scripts never touch the GUI, commands go to the main thread through an event queue; RPC requests run on the GUI thread
+- Every executable keeps --screenshot; the Cargo bridge keeps building; no dev servers
 
-**Done when:** On the real screen (not only off screen) the editor shows the Welcome page and, after New Definition File, the layer canvas; this survives exit and restart with a saved layout, also with the layouts saved by the previous build; the client and the server show their centre panes too; J661_SMOKE=layout reports the round trip, a layout without the centre entry and the reset as shown.
+**Done when:** cargo build succeeds; ctest covers registry, history (undo/redo/n/goto/script as one entry), sandbox, JSON-RPC parsing and suggestions; J661_SMOKE=rpc opens the port, calls hello, describe, opens sampleFiles/ARINC_WidgetSet1.xml, runs a script (add widget, change parameter, print, undo, redo), gets an error with a hint and a screenshot, and reports ok; the editor shows History and Console panes and the settings dialog; the MCP shim answers initialize/tools/list against a running editor.

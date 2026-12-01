@@ -1,0 +1,14 @@
+{
+  "id": "unk_39efe835abc6ef1c",
+  "revision": 2,
+  "question": "How should 'пока DF не сохранён, запись о сохранении тоже видна в истории' behave exactly: is a save a history entry one can jump to, and is the modified flag derived from the history position?",
+  "severity": "low",
+  "domain": "features",
+  "status": "resolved",
+  "probes": [
+    "Ask the person after seeing the History panel"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Implemented: saving the DF is an entry of the history (kind save, 'сохранён файл …') shown in the History list and in history.list(); it restores nothing (not a jump target); the modified flag of the tab is derived from the history position (position != last save). Verified by the editor-core tests (SaveIsAnEntryAndClearsModified) and the History pane in the smoke screenshots (app/shots/edit.png)."
+}

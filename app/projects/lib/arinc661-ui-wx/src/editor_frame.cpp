@@ -1,3 +1,8 @@
+// The Definition File editor: every change of the document goes through the
+// command layer (the registry of arinc661-editor-core), so the menus and the
+// mouse do exactly what a Lua script or a call to the local management
+// server does, every change lands in the same history and the windows follow
+// the session through its change notices.
 #include "arinc661/wx/frames.h"
 
 #include <algorithm>
@@ -5,6 +10,7 @@
 
 #include <wx/button.h>
 #include <wx/config.h>
+#include <wx/mstream.h>
 #include <wx/filedlg.h>
 #include <wx/listbox.h>
 #include <wx/menu.h>
@@ -14,12 +20,19 @@
 #include <wx/stattext.h>
 #include <wx/stdpaths.h>
 
+#include <boost/asio.hpp>
+
 #include "arinc661/core/definition_loader.h"
 #include "arinc661/core/logging.h"
+#include "arinc661/wx/api_panels.h"
 #include "arinc661/wx/icons.h"
 #include "arinc661/wx/theme.h"
 
 namespace arinc661::wxui {
+
+namespace ed = arinc661::editor;
+using ed::at;
+using ed::object;
 
 namespace {
 
@@ -52,10 +65,11 @@ enum {
     ID_NOTEBOOK,
     ID_WELCOME_RECENT,
     ID_FIRST_RECENT,
+    ID_SETTINGS,
+    ID_CONSOLE,
 };
 
 constexpr int kMaxRecent = 8;
-constexpr std::size_t kMaxUndo = 50;
 constexpr int kGridFine = 100; // arrow keys nudge by 1 mm without snap
 
 std::shared_ptr<spdlog::logger> logger()
@@ -63,95 +77,17 @@ std::shared_ptr<spdlog::logger> logger()
     return log::get(log::editor);
 }
 
-/// Default widget name of the reference editor: "A661_PUSH_BUTTON" -> "pushButton".
-std::string defaultWidgetName(const std::string& type)
-{
-    std::string out;
-    bool upper = false;
-    for (std::size_t i = type.starts_with("A661_") ? 5 : 0; i < type.size(); ++i) {
-        if (type[i] == '_') {
-            upper = true;
-            continue;
-        }
-        if (upper) {
-            out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(type[i]))));
-            upper = false;
-        } else {
-            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(type[i]))));
-        }
-    }
-    return out.empty() ? std::string("default") : out;
-}
-
-/// Every widget identifier of a layer.
-std::set<WidgetId> widgetIds(const Layer& layer)
-{
-    std::set<WidgetId> ids;
-    layer.walkWidgets([&ids](const Widget& w) {
-        ids.insert(w.id);
-        return true;
-    });
-    return ids;
-}
-
-/// Every widget name of a layer.
-std::set<std::string> widgetNames(const Layer& layer)
-{
-    std::set<std::string> names;
-    layer.walkWidgets([&names](const Widget& w) {
-        names.insert(w.name);
-        return true;
-    });
-    return names;
-}
-
-/// Removes a widget (by identifier) from a list of children; true when found.
-bool eraseWidget(std::vector<Widget>& list, WidgetId id, std::vector<Widget>& orphanage)
-{
-    for (auto it = list.begin(); it != list.end(); ++it) {
-        if (it->id == id) {
-            orphanage.push_back(std::move(*it));
-            list.erase(it);
-            return true;
-        }
-        if (eraseWidget(it->children, id, orphanage)) return true;
-    }
-    return false;
-}
-
-/// Finds the list holding the widget with `id` (nullptr when not found).
-std::vector<Widget>* listHolding(std::vector<Widget>& list, WidgetId id)
-{
-    for (auto& w : list) {
-        if (w.id == id) return &list;
-    }
-    for (auto& w : list) {
-        if (auto* found = listHolding(w.children, id); found != nullptr) return found;
-    }
-    return nullptr;
-}
-
-/// The layers of one opened Definition File (a tab), in the order of the definition.
-std::vector<Layer*> layersOf(CdsDefinition& def, const std::set<LayerId>& ids)
-{
-    std::vector<Layer*> out;
-    for (auto& layer : def.layers) {
-        if (ids.count(layer.id) != 0) out.push_back(&layer);
-    }
-    return out;
-}
-
 /// Name of the Definition File shown as the tab title.
 wxString tabTitle(const EditorTab& tab)
 {
-    wxString title = wxString::FromUTF8(tab.name.empty() ? tab.file.stem().string() : tab.name);
-    if (tab.modified) title << " *";
+    wxString title = wxString::FromUTF8(tab.doc->name.empty() ? tab.doc->file.stem().string() : tab.doc->name);
+    if (tab.doc->modified()) title << " *";
     return title;
 }
 
 /// Writes the properties file of the server/client started from the editor.
 std::filesystem::path writeRuntimeProperties(const EditorConfig& config, const std::filesystem::path& df,
-                                             const char* program)
+                                              const char* program)
 {
     const std::filesystem::path file = std::filesystem::temp_directory_path() /
                                        (std::string("j661-") + program + "-from-editor.properties");
@@ -192,12 +128,96 @@ std::filesystem::path programDirectory()
     return wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath().ToStdString();
 }
 
+/// The root of the toolkit (sampleFiles/, tools/, config/): the nearest
+/// directory above the program that holds them (build tree: out/<preset>/bin),
+/// else the program's directory.
+std::filesystem::path appRoot()
+{
+    std::filesystem::path directory = programDirectory();
+    std::error_code ec;
+    for (int level = 0; level < 4; ++level) {
+        if (std::filesystem::exists(directory / "sampleFiles", ec) || std::filesystem::exists(directory / "tools", ec)) return directory;
+        const std::filesystem::path up = directory.parent_path();
+        if (up == directory) break;
+        directory = up;
+    }
+    return programDirectory();
+}
+
 /// Asks whether to save a modified document: wxYES, wxNO or wxCANCEL.
 int askSave(wxWindow* parent, const EditorTab& tab)
 {
     wxMessageDialog dialog(parent, "Save the changes to '" + tabTitle(tab) + "' before closing?", "Close Definition File",
                            wxYES_NO | wxCANCEL | wxICON_QUESTION | wxCENTER);
     return dialog.ShowModal();
+}
+
+/// One JSON-RPC call over HTTP to the local management server (J661_SMOKE=rpc).
+std::string httpPost(const std::string& host, unsigned short port, const std::string& body, int& status)
+{
+    namespace asio = boost::asio;
+    asio::io_context io;
+    asio::ip::tcp::resolver resolver(io);
+    asio::ip::tcp::socket socket(io);
+    boost::system::error_code ec;
+    asio::connect(socket, resolver.resolve(host, std::to_string(port)), ec);
+    if (ec) {
+        status = 0;
+        return {};
+    }
+    const std::string request = "POST / HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: application/json\r\nContent-Length: " +
+                                std::to_string(body.size()) + "\r\n\r\n" + body;
+    asio::write(socket, asio::buffer(request), ec);
+    if (ec) {
+        status = 0;
+        return {};
+    }
+    socket.shutdown(asio::ip::tcp::socket::shutdown_send, ec);
+    std::string answer;
+    asio::read(socket, asio::dynamic_buffer(answer), [&ec](const boost::system::error_code& error, std::size_t) -> std::size_t {
+        if (error) ec = error;
+        return error ? 0 : 1;
+    }, ec);
+    const std::size_t split = answer.find("\r\n\r\n");
+    status = answer.size() > 12 ? std::atoi(answer.c_str() + 9) : 0;
+    return split == std::string::npos ? std::string() : answer.substr(split + 4);
+}
+
+/// The result object of a JSON-RPC answer ({ok, ...} of the command layer).
+ed::Value rpcResult(const std::string& host, unsigned short port, const std::string& method, ed::Value params)
+{
+    ed::Value request = ed::Value::object();
+    request["jsonrpc"] = "2.0";
+    request["id"] = 1;
+    request["method"] = method;
+    request["params"] = params.is_null() ? ed::Value::object() : std::move(params);
+    int status = 0;
+    const std::string body = httpPost(host, port, ed::dump(request), status);
+    std::string error;
+    const std::optional<ed::Value> answer = ed::parseJson(body, error);
+    if (!answer.has_value()) {
+        ed::Value failed = ed::Value::object();
+        failed["ok"] = false;
+        failed["code"] = "HTTP";
+        failed["message"] = "status " + std::to_string(status) + ": " + (body.empty() ? error : body);
+        return failed;
+    }
+    if (ed::at(*answer, "error").is_object()) {
+        ed::Value failed = ed::Value::object();
+        failed["ok"] = false;
+        failed["code"] = "JSONRPC";
+        failed["message"] = ed::stringOr(ed::at(*answer, "error"), "message", "error");
+        return failed;
+    }
+    return ed::at(*answer, "result");
+}
+
+bool suggestsContain(const ed::Value& result, const char* name)
+{
+    for (const ed::Value& item : ed::at(result, "suggest")) {
+        if (item == name) return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -207,7 +227,14 @@ EditorFrame::EditorFrame(const EditorConfig& config, const StartupOptions& start
 {
 }
 
-EditorFrame::~EditorFrame() = default;
+EditorFrame::~EditorFrame()
+{
+    // the script worker and the server stop before the session goes away
+    script_.reset();
+    api_.reset();
+    server_.reset();
+    session_.reset();
+}
 
 bool EditorFrame::create()
 {
@@ -218,12 +245,69 @@ bool EditorFrame::create()
     ConfigResult result;
     config::loadDefinition(config_.common, {}, definition_, result);
     for (const auto& warning : result.warnings) logger()->warn("{}", warning);
-    createStatusBar({"Ready", "10000, 10000", "Fit", "12 layers"});
+
+    // the command layer: the session over the definition, the registry of the commands, the queue to this thread
+    queue_ = std::make_unique<WxMainThreadQueue>();
+    session_ = std::make_unique<ed::EditorSession>(definition_);
+    session_->setBaseDirectory(appRoot());
+    ed::registerBuiltinCommands(registry_);
+    session_->onChange = [this](const ed::ChangeNotice& notice) { onChanged(notice); };
+    // the screenshots of the API: the canvas of the layer draws off screen
+    session_->screenshotProvider = [this](const ed::ScreenshotRequest& request, std::string& png, int& width, int& height,
+                                          std::string& error) {
+        EditorTab* tab = tabForLayer(request.layer);
+        if (tab == nullptr) {
+            error = "слой " + std::to_string(request.layer) + " не показан в окне редактора";
+            return false;
+        }
+        if (Layer* layer = definition_.findLayer(request.layer); layer != nullptr) showLayer(*tab, *layer);
+        wxImage image = tab->canvas->captureImage();
+        if (!image.IsOk()) {
+            error = "не удалось нарисовать слой (нет OpenGL)";
+            return false;
+        }
+        if (request.width > 0 && request.height > 0) {
+            // a rectangle in layer units: cut out of the picture of the whole layer
+            const wxRect whole = tab->canvas->layerRect(*definition_.findLayer(request.layer));
+            const double x = whole.GetWidth() > 0 ? static_cast<double>(image.GetWidth()) / whole.GetWidth() : 1.0;
+            const double y = whole.GetHeight() > 0 ? static_cast<double>(image.GetHeight()) / whole.GetHeight() : 1.0;
+            const int left = std::clamp(static_cast<int>(static_cast<double>(request.x) * x), 0, image.GetWidth() - 1);
+            const int top = std::clamp(static_cast<int>(static_cast<double>(request.y) * y), 0, image.GetHeight() - 1);
+            const int w = std::clamp(static_cast<int>(static_cast<double>(request.width) * x), 1, image.GetWidth() - left);
+            const int h = std::clamp(static_cast<int>(static_cast<double>(request.height) * y), 1, image.GetHeight() - top);
+            image = image.GetSubImage(wxRect(left, top, w, h));
+        }
+        if (const Layer* layer = definition_.findLayer(request.layer); layer != nullptr && request.scale > 0.0) {
+            const wxRect whole = tab->canvas->layerRect(*layer);
+            const double natural = whole.GetWidth() > 0 ? static_cast<double>(image.GetWidth()) / static_cast<double>(whole.GetWidth()) : 0.0;
+            const double factor = request.scale / (natural > 0.0 ? natural : request.scale);
+            if (std::abs(factor - 1.0) > 0.001) image.Rescale(std::max(1, static_cast<int>(image.GetWidth() * factor)),
+                                                             std::max(1, static_cast<int>(image.GetHeight() * factor)), wxIMAGE_QUALITY_HIGH);
+        }
+        wxMemoryOutputStream stream;
+        if (!image.SaveFile(stream, wxBITMAP_TYPE_PNG)) {
+            error = "не удалось закодировать PNG";
+            return false;
+        }
+        png.resize(static_cast<std::size_t>(stream.GetSize()));
+        if (!png.empty()) stream.CopyTo(png.data(), png.size());
+        width = image.GetWidth();
+        height = image.GetHeight();
+        return true;
+    };
+
+    createStatusBar({"Ready", "10000, 10000", "Fit", "12 layers", "API: http://127.0.0.1:8661"});
+    setStatusText("API: off", 4);
     buildMenus();
     buildPanes();
     buildToolBar();
     loadRecent();
     Bind(wxEVT_CLOSE_WINDOW, &EditorFrame::onClose, this);
+    // the settings of the API (TOML of the user): the sandbox and the server
+    std::string settingsError;
+    settings_ = ed::AppSettings::loadDefault(settingsError);
+    if (!settingsError.empty()) logger()->warn("{}", settingsError);
+    applySettings();
     // a file given on the command line is opened at start
     if (!startup().openFile.empty()) openFile(startup().openFile);
     showWelcome(tabs_.empty());
@@ -239,16 +323,285 @@ bool EditorFrame::create()
             Close(true);
         });
     }
-    // J661_SMOKE=edit: exercise the editing paths without a user (screenshots of the result)
-    if (const char* smoke = std::getenv("J661_SMOKE"); smoke != nullptr && std::string_view(smoke) == "edit") {
+    // the self-checks without a user (screenshots of the Output pane show the result)
+    const char* smoke = std::getenv("J661_SMOKE");
+    if (smoke != nullptr && std::string_view(smoke) == "edit") {
         CallAfter([this] { smokeEdit(); });
     }
-    // J661_SMOKE=layout: the saved layout must bring the pane of the documents back
-    if (const char* smoke = std::getenv("J661_SMOKE"); smoke != nullptr && std::string_view(smoke) == "layout") {
+    if (smoke != nullptr && std::string_view(smoke) == "layout") {
         CallAfter([this] { smokeLayout(); });
+    }
+    if (smoke != nullptr && std::string_view(smoke) == "rpc") {
+        CallAfter([this] { smokeRpc(); });
     }
     return true;
 }
+
+// ---------------------------------------------------------------------------
+// the command layer
+// ---------------------------------------------------------------------------
+
+ed::CommandResult EditorFrame::run(std::string_view name, ed::Value args)
+{
+    ed::CommandResult result = registry_.execute(*session_, name, args);
+    if (!result.ok) {
+        std::string line = std::string(name) + ": " + result.message;
+        if (!result.hint.empty()) line += " (" + result.hint + ")";
+        logger()->warn("{}", line);
+        setStatusText(wxString::FromUTF8(result.message));
+    }
+    return result;
+}
+
+bool EditorFrame::editingBlocked()
+{
+    if (!session_->inScript()) return false;
+    setStatusText("A script is running: the document cannot be edited until it ends");
+    return true;
+}
+
+void EditorFrame::onChanged(const ed::ChangeNotice& notice)
+{
+    switch (notice.kind) {
+    case ed::ChangeNotice::Kind::DocumentOpened: {
+        EditorTab* tab = tabForDocument(notice.document);
+        if (tab == nullptr) tab = addTab(*notice.document);
+        refreshTree(*tab);
+        if (Layer* layer = definition_.findLayer(notice.document->shownLayer); layer != nullptr) showLayer(*tab, *layer);
+        const int index = notebook_->GetPageIndex(tab->page);
+        if (index != wxNOT_FOUND) notebook_->SetSelection(static_cast<std::size_t>(index));
+        activateTab(tab);
+        break;
+    }
+    case ed::ChangeNotice::Kind::DocumentClosed: {
+        // the documents the session no longer has lose their page (closed by a script or the server)
+        std::vector<EditorTab*> gone;
+        for (const auto& tab : tabs_) {
+            bool alive = false;
+            for (const auto& doc : session_->documents()) alive = alive || doc.get() == tab->doc;
+            if (!alive) gone.push_back(tab.get());
+        }
+        for (EditorTab* tab : gone) {
+            const int index = notebook_->GetPageIndex(tab->page);
+            if (index != wxNOT_FOUND) {
+                detachTab(*tab);
+                notebook_->DeletePage(static_cast<std::size_t>(index));
+            }
+            for (auto it = tabs_.begin(); it != tabs_.end(); ++it) {
+                if (it->get() == tab) {
+                    tabs_.erase(it);
+                    break;
+                }
+            }
+        }
+        if (tabs_.empty()) {
+            showWelcome(true);
+            tree_->setDefinition(nullptr);
+            properties_->clear();
+            history_->setHistory(nullptr);
+            setStatusText("Ready");
+        }
+        activateTab(currentTab());
+        break;
+    }
+    case ed::ChangeNotice::Kind::CurrentChanged: {
+        if (EditorTab* tab = tabForDocument(notice.document); tab != nullptr) {
+            const int index = notebook_->GetPageIndex(tab->page);
+            if (index != wxNOT_FOUND) notebook_->SetSelection(static_cast<std::size_t>(index));
+        }
+        break;
+    }
+    case ed::ChangeNotice::Kind::LayersChanged:
+    case ed::ChangeNotice::Kind::WidgetsChanged:
+    case ed::ChangeNotice::Kind::ParamsChanged:
+    case ed::ChangeNotice::Kind::HistoryMoved:
+    case ed::ChangeNotice::Kind::Saved:
+        refreshAfterChange();
+        break;
+    }
+}
+
+void EditorFrame::refreshAfterChange()
+{
+    EditorTab* tab = currentTab();
+    if (tab == nullptr) {
+        history_->setHistory(nullptr);
+        return;
+    }
+    if (dragging_) {
+        // during a drag only the picture follows; the trees are rebuilt when it ends
+        tab->canvas->requestRefresh();
+        if (properties_->widget() != nullptr) properties_->refreshValues();
+        return;
+    }
+    // the model objects may have moved (undo/redo put layers back): the selection follows by identifiers
+    const Layer* selectedLayer = tree_->selectedLayer();
+    const Widget* selectedWidget = tree_->selectedWidget();
+    const LayerId layerId = selectedLayer != nullptr ? selectedLayer->id : 0;
+    const WidgetId widgetId = selectedWidget != nullptr ? selectedWidget->id : 0;
+    refreshTree(*tab);
+    if (Layer* layer = tab->doc->shownLayer != 0 ? definition_.findLayer(tab->doc->shownLayer) : nullptr; layer != nullptr) showLayer(*tab, *layer);
+    if (layerId != 0 && definition_.findLayer(layerId) != nullptr) {
+        Layer* layer = definition_.findLayer(layerId);
+        if (widgetId != 0 && layer->findWidget(widgetId) != nullptr) tree_->selectWidget(*layer, layer->findWidget(widgetId));
+        else tree_->selectLayer(*layer);
+    }
+    updateTabTitle(*tab);
+    updateWindowTitle();
+    updateUndoTools();
+    updateInfo(*tab);
+    history_->setHistory(&tab->doc->history);
+    tab->canvas->requestRefresh();
+}
+
+void EditorFrame::applySettings()
+{
+    // the script sandbox
+    session_->setAllowedDirectories(settings_.scriptDirectories());
+    if (!script_) {
+        script::Limits limits;
+        limits.instructionLimit = settings_.script.instructionLimit;
+        limits.timeLimitMs = settings_.script.timeLimitMs;
+        limits.callTimeoutMs = settings_.script.callTimeoutMs;
+        script_ = std::make_unique<script::ScriptRuntime>(registry_, *session_, *queue_, limits);
+    } else {
+        script::Limits limits = script_->limits();
+        limits.instructionLimit = settings_.script.instructionLimit;
+        limits.timeLimitMs = settings_.script.timeLimitMs;
+        limits.callTimeoutMs = settings_.script.callTimeoutMs;
+        script_->setLimits(limits);
+    }
+    // the server: restarted with the new settings
+    stopServer();
+    if (settings_.rpc.enabled) startServer();
+}
+
+void EditorFrame::startServer()
+{
+    if (server_ == nullptr) {
+        server_ = std::make_unique<rpc::RpcServer>();
+        api_ = std::make_unique<rpc::ApiDispatcher>(registry_, *session_, *queue_, script_.get());
+    }
+    api_->setCallTimeout(std::chrono::milliseconds(settings_.script.callTimeoutMs));
+    server_->setHandler([this](const rpc::Request& request) { return (*api_)(request); });
+    server_->setAuthToken(settings_.rpc.token);
+    server_->setLogger([this](const std::string& line) { logger()->info("{}", line); });
+    ed::Value info = ed::Value::object();
+    info["name"] = "j661-editor";
+    info["version"] = std::string(toolkitVersion());
+    info["methods"] = api_->methods();
+    server_->setInfo(info);
+    std::string error;
+    if (!server_->start(settings_.rpc.host, settings_.rpc.ports(), error)) {
+        logger()->error("management server: {}", error);
+        setStatusText("API: error", 4);
+        showOutputPane();
+        return;
+    }
+    session_->apiInfo.name = "j661-editor";
+    session_->apiInfo.version = std::string(toolkitVersion());
+    session_->apiInfo.url = server_->url();
+    setStatusText("API: " + wxString::FromUTF8(server_->url()), 4);
+    logger()->info("management server: {} (JSON-RPC 2.0 over HTTP; eval_script, hello, help, describe, screenshot)", server_->url());
+    if (!settings_.rpc.token.empty()) logger()->info("management server: the token of the settings is required (Authorization: Bearer)");
+}
+
+void EditorFrame::stopServer()
+{
+    if (server_ != nullptr) server_->stop();
+    if (session_ != nullptr) session_->apiInfo.url.clear();
+    setStatusText("API: off", 4);
+}
+
+void EditorFrame::openSettings()
+{
+    SettingsDialog dialog(this, settings_, appRoot() / "tools" / "mcp-shim" / "mcp_shim.py");
+    if (dialog.ShowModal() != wxID_OK) return;
+    settings_ = dialog.settings();
+    const std::filesystem::path file = settings_.file.empty() ? ed::AppSettings::defaultPath() : settings_.file;
+    std::string error;
+    if (!settings_.save(file, error)) {
+        logger()->error("{}", error);
+        wxMessageBox(wxString::FromUTF8(error), "Settings", wxOK | wxICON_ERROR, this);
+    }
+    settings_.file = file;
+    applySettings();
+}
+
+void EditorFrame::runConsoleScript(const std::string& source)
+{
+    if (script_->busy()) {
+        console_->appendLine("a script is still running: wait for its end", true);
+        return;
+    }
+    console_->setBusy(true);
+    script_->runAsync(source, "console", [this](const script::ScriptResult& result) {
+        console_->setBusy(false);
+        console_->appendResult(result);
+        // the entry of the script and the document follow the change notices already
+    });
+}
+
+void EditorFrame::smokeRpc()
+{
+    if (server_ == nullptr || !server_->running()) {
+        logger()->error("smoke: the management server did not start");
+        setStatusText("smoke: RPC FAILED");
+        return;
+    }
+    const std::string host = settings_.rpc.host;
+    const unsigned short port = server_->port();
+    setStatusText("smoke: rpc running...");
+    std::thread worker([this, host, port] {
+        auto report = [this](const std::string& line, bool ok) {
+            queue_->post([this, line, ok] {
+                logger()->info("smoke: {}", line);
+                if (!ok) logger()->error("smoke: FAILED: {}", line);
+            });
+        };
+        bool all = true;
+        auto check = [&all, &report](bool ok, const std::string& what, const ed::Value& result) {
+            report(ok ? what + ": ok" : what + ": FAILED: " + ed::dump(result), ok);
+            all = all && ok;
+        };
+        const ed::Value hello = rpcResult(host, port, "hello", ed::Value::object());
+        check(at(hello, "ok") == true && at(at(hello, "data"), "name") == "j661-editor", "hello", hello);
+        const ed::Value described = rpcResult(host, port, "describe", ed::object({{"name", "A661_PUSH_BUTON"}}));
+        check(at(described, "ok") == false && suggestsContain(described, "A661_PUSH_BUTTON"), "describe with a typo suggests A661_PUSH_BUTTON", described);
+        const ed::Value opened = rpcResult(host, port, "df.open", ed::object({{"path", "sampleFiles/ARINC_WidgetSet1.xml"}}));
+        check(at(opened, "ok") == true, "df.open sampleFiles/ARINC_WidgetSet1.xml", opened);
+        // the sample has layers of its own: the shown one is the target
+        const std::string layer = std::to_string(at(at(opened, "data"), "shown_layer").get<std::int64_t>());
+        const std::string source = "local r = widget.add{layer=" + layer + ", type=\"A661_PUSH_BUTTON\"}\n"
+                                   "param.set{layer=" + layer + ", widget=r.data.id, name=\"LabelString\", value=\"SMOKE\"}\n"
+                                   "print('added', r.data.id)\n"
+                                   "return r.data.id";
+        const ed::Value scripted = rpcResult(host, port, "eval_script", ed::object({{"source", source}}));
+        check(at(scripted, "ok") == true && at(scripted, "history_entry") == 0, "eval_script adds a widget, changes a parameter, prints", scripted);
+        const ed::Value undone = rpcResult(host, port, "eval_script", ed::object({{"source", "undo()"}}));
+        check(at(undone, "ok") == true && at(undone, "log").size() > 0 && at(at(undone, "log").at(0), "kind") == "info", "undo", undone);
+        const ed::Value redone = rpcResult(host, port, "eval_script", ed::object({{"source", "redo()"}}));
+        check(at(redone, "ok") == true, "redo", redone);
+        const ed::Value failed = rpcResult(host, port, "eval_script", ed::object({{"source", "widget.add{layer=" + layer + ", type=\"A661_POP_BUTON\"}"}}));
+        check(at(failed, "ok") == false && at(failed, "code") == "NOT_FOUND" && suggestsContain(failed, "A661_PUSH_BUTTON") &&
+                  ed::stringOr(failed, "hint", "").find("widgets.list") != std::string::npos,
+              "an error carries the hint and the suggestion", failed);
+        // the screenshot needs the main thread: the request waits for it
+        const ed::Value shot = rpcResult(host, port, "screenshot", ed::object({{"layer", std::atoi(layer.c_str())}}));
+        check(at(shot, "ok") == true && ed::stringOr(at(shot, "data"), "png_base64", "").size() > 100, "screenshot of the shown layer", shot);
+        queue_->post([this, all] {
+            logger()->info("smoke: rpc {}", all ? "ok" : "FAILED");
+            setStatusText(all ? "smoke: rpc ok" : "smoke: RPC FAILED");
+            showOutputPane();
+            if (!all) logger()->error("smoke: rpc FAILED");
+        });
+    });
+    worker.detach();
+}
+
+// ---------------------------------------------------------------------------
+// self-checks
+// ---------------------------------------------------------------------------
 
 void EditorFrame::smokeLayout()
 {
@@ -280,21 +633,25 @@ void EditorFrame::smokeEdit()
 {
     newDefinition();
     EditorTab* tab = currentTab();
-    if (tab == nullptr || tab->layerIds.empty()) return;
-    Layer* layer = definition_.findLayer(*tab->layerIds.begin());
+    if (tab == nullptr || tab->doc->layerIds.empty()) return;
+    Layer* layer = definition_.findLayer(*tab->doc->layerIds.begin());
     if (layer == nullptr) return;
     // the new layer holds one panel (ID 1); the widgets created here get IDs 2, 3, 4, 5
-    createWidget(*tab, *layer, nullptr, nullptr, 0, "A661_PUSH_BUTTON");
-    Widget* button = layer->findWidget(2);
+    const WidgetId buttonId = createWidget(*tab, *layer, nullptr, nullptr, 0, "A661_PUSH_BUTTON");
+    Widget* button = layer->findWidget(buttonId);
     if (button == nullptr) return;
     tree_->selectWidget(*layer, button);
     onPropertyEdited(*tab, button, "LabelString", "SMOKE");
     onPropertyEdited(*tab, button, "PosX", "2500");
     onDragStarted(*tab, *layer, *button);
     onDragged(*tab, *layer, *button, 2000, 3000);
+    onDragEnded(*tab, *layer, *button);
+    layer = definition_.findLayer(layer->id);
+    button = layer->findWidget(buttonId);
+    if (button == nullptr) return;
     undo(*tab);
     redo(*tab);
-    button = layer->findWidget(2);
+    button = layer->findWidget(buttonId);
     createWidget(*tab, *layer, nullptr, button, 2, "A661_LABEL");
     createWidget(*tab, *layer, nullptr, nullptr, 0, "A661_PANEL");
     if (Widget* panel = layer->findWidget(4); panel != nullptr) {
@@ -304,13 +661,13 @@ void EditorFrame::smokeEdit()
         tree_->selectWidget(*layer, label);
         deleteSelection();
     }
-    button = layer->findWidget(2);
+    button = layer->findWidget(buttonId);
     tree_->selectWidget(*layer, button);
     tab->canvas->nudgeHighlighted(100, 0);
     undo(*tab);
-    button = layer->findWidget(2);
-    logger()->info("smoke: undo={} redo={} PosX={} PosY={} label={}", tab->undo.size(), tab->redo.size(),
-                   button->posX(), button->posY(), widgetName(*button));
+    button = layer->findWidget(buttonId);
+    logger()->info("smoke: history={} can_undo={} can_redo={} PosX={} PosY={} label={}", tab->doc->history.size(),
+                   tab->doc->history.canUndo(), tab->doc->history.canRedo(), button->posX(), button->posY(), widgetName(*button));
     setStatusText("smoke: edits applied");
 }
 
@@ -341,6 +698,8 @@ void EditorFrame::buildMenus()
     addMenuItem(edit, ID_DELETE, "&Delete\tDel", "Delete the selected widget", icons::trash());
     edit->AppendSeparator();
     addMenuItem(edit, ID_FIND, "&Find widget...\tCtrl+F", "Filter the widget tree", icons::search());
+    edit->AppendSeparator();
+    addMenuItem(edit, ID_SETTINGS, "&Settings...", "The local server and the Lua sandbox", icons::settings());
 
     viewMenu(); // the panes are listed in it (buildPanes); the view options end it
 
@@ -349,6 +708,8 @@ void EditorFrame::buildMenus()
                 icons::server());
     addMenuItem(runtime, ID_OPEN_CLIENT, "&Open client on this DF\tF6", "Open the UA test tool on the current Definition File",
                 icons::client());
+    addMenuItem(runtime, ID_CONSOLE, "&Lua console", "Show the Lua console (the same functions as the local server)",
+                icons::console());
 
     wxMenu* help = addMenu("&Help");
     addMenuItem(help, ID_SPECIFICATION, "ARINC 661 &specification", "Open the ARINC 661 Part 1 specification (PDF)", icons::document());
@@ -364,6 +725,8 @@ void EditorFrame::buildMenus()
     Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { newDefinition(); }, ID_NEW);
     Bind(wxEVT_MENU, openDialog, ID_OPEN);
     Bind(wxEVT_BUTTON, openDialog, ID_OPEN);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { openSettings(); }, ID_SETTINGS);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { showPane("console"); console_->SetFocus(); }, ID_CONSOLE);
     for (int i = 0; i < kMaxRecent; ++i) {
         Bind(wxEVT_MENU, [this, i](wxCommandEvent&) {
             if (static_cast<std::size_t>(i) < recentFiles_.size()) openFile(recentFiles_[static_cast<std::size_t>(i)]);
@@ -405,11 +768,11 @@ void EditorFrame::buildMenus()
     Bind(wxEVT_UPDATE_UI, needsDocument, ID_OPEN_CLIENT);
     Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& e) {
         const EditorTab* tab = currentTab();
-        e.Enable(tab != nullptr && !tab->undo.empty());
+        e.Enable(tab != nullptr && tab->doc->history.canUndo());
     }, ID_UNDO);
     Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& e) {
         const EditorTab* tab = currentTab();
-        e.Enable(tab != nullptr && !tab->redo.empty());
+        e.Enable(tab != nullptr && tab->doc->history.canRedo());
     }, ID_REDO);
 
     // arrows nudge the selected widget, Escape clears the selection (the canvas has the focus)
@@ -471,7 +834,7 @@ void EditorFrame::buildToolBar()
     toolBar_->AddSeparator();
     toolBar_->AddTool(ID_ZOOM_OUT, "Zoom out", icons::zoomOut(), "Zoom out (Ctrl+-)");
     zoomChoice_ = new wxComboBox(toolBar_, ID_ZOOM_CHOICE, "Fit", wxDefaultPosition, FromDIP(wxSize(90, -1)), 0, nullptr,
-                                 wxCB_DROPDOWN | wxTE_PROCESS_ENTER);
+                                  wxCB_DROPDOWN | wxTE_PROCESS_ENTER);
     for (const char* text : {"Fit", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) zoomChoice_->Append(text);
     zoomChoice_->SetToolTip("Zoom of the canvas (Ctrl + mouse wheel zooms around the pointer)");
     toolBar_->AddControl(zoomChoice_, "Zoom");
@@ -482,6 +845,8 @@ void EditorFrame::buildToolBar()
     toolBar_->AddSeparator();
     toolBar_->AddTool(ID_CREATE_SERVER, "Server", icons::server(), "Start the CDS server on this DF (F5)");
     toolBar_->AddTool(ID_OPEN_CLIENT, "Client", icons::client(), "Open the UA test tool on this DF (F6)");
+    toolBar_->AddTool(ID_CONSOLE, "Console", icons::console(), "Lua console: the same functions as the local server");
+    toolBar_->AddTool(ID_SETTINGS, "Settings", icons::settings(), "Settings of the local server and the Lua sandbox");
     toolBar_->Realize();
     dockToolBar(toolBar_, "toolbar");
     // the view tools act here; the other tools share the commands of the menus
@@ -523,8 +888,13 @@ void EditorFrame::buildPanes()
     properties_->onChange = [this](const Widget* widget, const std::string& name, const std::string& raw) {
         if (EditorTab* tab = currentTab(); tab != nullptr) onPropertyEdited(*tab, widget, name, raw);
     };
-    addPane(properties_, wxAuiPaneInfo().Right().Layer(0).Row(0).MinSize(300, 320).BestSize(360, 640), "properties",
+    addPane(properties_, wxAuiPaneInfo().Right().Layer(0).Row(0).MinSize(300, 240).BestSize(360, 400), "properties",
             "Properties", icons::properties());
+
+    // the history of the changes of the current Definition File (the same list as history.list)
+    history_ = new HistoryPanel(this);
+    addPane(history_, wxAuiPaneInfo().Right().Layer(0).Row(0).Position(1).MinSize(300, 140).BestSize(360, 240), "history", "History", icons::undo());
+    history_->onGoto = [this](std::ptrdiff_t index) { run("history.goto", ed::object({{"index", index}})); };
 
     // the documents: a tab per Definition File, with close buttons and movable tabs
     notebook_ = new wxAuiNotebook(this, ID_NOTEBOOK, wxDefaultPosition, wxDefaultSize, notebookStyle());
@@ -540,11 +910,11 @@ void EditorFrame::buildPanes()
             e.Veto(); // the welcome page
             return;
         }
-        if (tab->modified && askSave(this, *tab) == wxID_CANCEL) {
+        if (tab->doc->modified() && askSave(this, *tab) == wxID_CANCEL) {
             e.Veto();
             return;
         }
-        if (tab->modified && !save(*tab, tab->file.empty())) {
+        if (tab->doc->modified() && !save(*tab, tab->doc->file.empty())) {
             e.Veto();
             return;
         }
@@ -568,6 +938,10 @@ void EditorFrame::buildPanes()
     auto* intro = new wxStaticText(welcome_, wxID_ANY, "Edit the layers and widgets of ARINC 661 XML Definition Files.");
     intro->SetForegroundColour(theme::muted());
     column->Add(intro, 0, wxALIGN_CENTRE_HORIZONTAL | wxALL, FromDIP(12));
+    auto* api = new wxStaticText(welcome_, wxID_ANY, wxEmptyString);
+    api->SetForegroundColour(theme::muted());
+    api->SetName("welcomeApi");
+    column->Add(api, 0, wxALIGN_CENTRE_HORIZONTAL | wxALL, FromDIP(4));
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     auto* create = new wxButton(welcome_, ID_NEW, "&New Definition File");
     create->SetBitmap(icons::fileNew());
@@ -579,7 +953,7 @@ void EditorFrame::buildPanes()
     column->Add(row, 0, wxALIGN_CENTRE_HORIZONTAL);
     column->Add(new wxStaticText(welcome_, wxID_ANY, "Recent files"), 0, wxALIGN_CENTRE_HORIZONTAL | wxTOP, FromDIP(30));
     auto* recent = new wxListBox(welcome_, ID_WELCOME_RECENT, wxDefaultPosition, FromDIP(wxSize(480, 150)), 0, nullptr,
-                                 wxLB_SINGLE | wxBORDER_SIMPLE);
+                                  wxLB_SINGLE | wxBORDER_SIMPLE);
     column->Add(recent, 0, wxALIGN_CENTRE_HORIZONTAL | wxALL, FromDIP(8));
     column->AddStretchSpacer();
     welcome_->SetSizer(column);
@@ -590,10 +964,14 @@ void EditorFrame::buildPanes()
         }
     });
 
+    // the output of the program and the Lua console share the bottom row
     log_ = new LogPanel(this);
     log_->attachLogging();
     log_->onAppend = [this](LogLevel level) { onLogAppend(level); };
-    addPane(log_, wxAuiPaneInfo().Bottom().Layer(0).MinSize(-1, 120).BestSize(-1, 180), "output", "Output", icons::console());
+    addPane(log_, wxAuiPaneInfo().Bottom().Layer(0).Row(0).MinSize(360, 120).BestSize(620, 200), "output", "Output", icons::console());
+    console_ = new ConsolePanel(this);
+    console_->onRun = [this](const std::string& source) { runConsoleScript(source); };
+    addPane(console_, wxAuiPaneInfo().Bottom().Layer(0).Row(0).MinSize(420, 120).BestSize(600, 200), "console", "Console", icons::play());
     finishMenus();
 }
 
@@ -615,13 +993,25 @@ EditorTab* EditorFrame::tabForPage(wxWindow* page) const
     return nullptr;
 }
 
-EditorTab* EditorFrame::addTab(const std::filesystem::path& file, const std::string& name, bool modified)
+EditorTab* EditorFrame::tabForDocument(const ed::Document* doc) const
+{
+    for (const auto& tab : tabs_) {
+        if (tab->doc == doc) return tab.get();
+    }
+    return nullptr;
+}
+
+EditorTab* EditorFrame::tabForLayer(LayerId layer) const
+{
+    if (const ed::Document* doc = session_->documentOfLayer(layer); doc != nullptr) return tabForDocument(doc);
+    return nullptr;
+}
+
+EditorTab* EditorFrame::addTab(ed::Document& doc)
 {
     auto owned = std::make_unique<EditorTab>();
     EditorTab* tab = owned.get();
-    tab->file = file;
-    tab->name = name;
-    tab->modified = modified;
+    tab->doc = &doc;
     tab->page = new wxPanel(notebook_);
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     tab->info = new wxStaticText(tab->page, wxID_ANY, wxEmptyString);
@@ -643,6 +1033,7 @@ EditorTab* EditorFrame::addTab(const std::filesystem::path& file, const std::str
     tab->canvas->onDragged = [this, tab](Layer& layer, Widget& widget, std::int64_t x, std::int64_t y) {
         onDragged(*tab, layer, widget, x, y);
     };
+    tab->canvas->onDragEnded = [this, tab](Layer& layer, Widget& widget) { onDragEnded(*tab, layer, widget); };
     tab->canvas->onCursorMoved = [this](const Layer* layer, double x, double y) { onCursorMoved(layer, x, y); };
     tab->canvas->onDestroyed = [this](LayerCanvas* canvas) { removeCanvas(canvas); };
     addCanvas(tab->canvas);
@@ -659,6 +1050,7 @@ void EditorFrame::detachTab(EditorTab& tab)
     tab.canvas->onContextMenu = nullptr;
     tab.canvas->onDragStarted = nullptr;
     tab.canvas->onDragged = nullptr;
+    tab.canvas->onDragEnded = nullptr;
     tab.canvas->onCursorMoved = nullptr;
 }
 
@@ -667,20 +1059,24 @@ void EditorFrame::activateTab(EditorTab* tab)
     if (tab == nullptr) {
         tree_->setDefinition(nullptr);
         properties_->clear();
+        history_->setHistory(nullptr);
         updateWindowTitle();
         updateUndoTools();
         return;
     }
     refreshTree(*tab);
-    if (tab->shownLayer != 0) {
-        if (const Layer* layer = definition_.findLayer(tab->shownLayer); layer != nullptr) tree_->selectLayer(*layer);
+    if (tab->doc->shownLayer != 0) {
+        if (const Layer* layer = definition_.findLayer(tab->doc->shownLayer); layer != nullptr) tree_->selectLayer(*layer);
     } else {
-        const std::vector<Layer*> layers = layersOf(definition_, tab->layerIds);
+        const std::vector<Layer*> layers = session_->layers(*tab->doc);
         if (!layers.empty()) tree_->selectLayer(*layers.front());
     }
+    history_->setHistory(&tab->doc->history);
     updateWindowTitle();
     updateUndoTools();
     updateZoomChoice();
+    // a script or the server changed the document while another tab was in front: the canvas catches up
+    if (Layer* layer = tab->doc->shownLayer != 0 ? definition_.findLayer(tab->doc->shownLayer) : nullptr; layer != nullptr) showLayer(*tab, *layer);
 }
 
 void EditorFrame::updateTabTitle(EditorTab& tab)
@@ -710,6 +1106,12 @@ void EditorFrame::showWelcome(bool show)
             list->Append(wxString::FromUTF8(path.string()), new wxStringClientData(wxString::FromUTF8(path.string())));
         }
         if (list->IsEmpty()) list->Append("(no recent file)");
+        // the address of the local management server on the welcome page
+        if (auto* api = wxDynamicCast(welcome_->FindWindowByName("welcomeApi"), wxStaticText); api != nullptr) {
+            api->SetLabel(server_ != nullptr && server_->running()
+                              ? "Local management server: " + wxString::FromUTF8(server_->url()) + "   (Lua scripts, MCP shim, curl)"
+                              : wxString::FromUTF8("Local management server: off (Edit > Settings)"));
+        }
         notebook_->InsertPage(0, welcome_, "Welcome", true, icons::info());
     } else {
         notebook_->RemovePage(0);
@@ -727,37 +1129,14 @@ bool EditorFrame::openFile(const std::filesystem::path& file)
         return false;
     }
     setStatusText("Opening " + wxString::FromUTF8(canonical.filename().string()) + "...");
-    DefinitionLoader loader(*definition_.catalog);
-    LoadResult result = loader.loadDefinitionFile(canonical, definition_, false);
-    definition_.fixParents();
-    for (const auto& error : result.errors) logger()->error("{}", error);
-    if (!result.ok) {
+    // the user of the window opens any file (the directory policy is for scripts and the server)
+    std::string error;
+    ed::Document* doc = session_->openDocument(canonical, &error, false);
+    if (doc == nullptr) {
+        logger()->error("{}", error);
         setStatusText("Cannot open " + wxString::FromUTF8(canonical.filename().string()));
         showOutputPane();
         return false;
-    }
-    for (const auto& warning : result.warnings) logger()->debug("{}", warning);
-    // already opened: show its tab
-    for (const auto& tab : tabs_) {
-        if (tab->file == canonical) {
-            notebook_->SetSelection(static_cast<std::size_t>(notebook_->GetPageIndex(tab->page)));
-            return true;
-        }
-    }
-    // the layers just loaded belong to the new tab
-    std::string dfName;
-    for (const auto& layer : definition_.layers) {
-        if (layer.file == canonical && !layer.dfName.empty()) dfName = layer.dfName;
-    }
-    EditorTab* tab = addTab(canonical, dfName.empty() ? canonical.stem().string() : dfName, false);
-    for (const auto& layer : definition_.layers) {
-        if (layer.file == canonical) tab->layerIds.insert(layer.id);
-    }
-    refreshTree(*tab);
-    const std::vector<Layer*> layers = layersOf(definition_, tab->layerIds);
-    if (!layers.empty()) {
-        showLayer(*tab, *layers.front());
-        tree_->selectLayer(*layers.front());
     }
     setStatusText(wxString::FromUTF8(canonical.string()));
     // recent files
@@ -772,75 +1151,50 @@ bool EditorFrame::openFile(const std::filesystem::path& file)
 
 void EditorFrame::newDefinition()
 {
-    // a DF named "Default" (then "Default_1", "Default_2" ...) with one layer "Default"
-    std::string name = "Default";
-    for (int i = 1;; ++i) {
-        bool taken = false;
-        for (const auto& tab : tabs_) {
-            if (tab->name == name) taken = true;
-        }
-        if (!taken) break;
-        name = "Default_" + std::to_string(i);
+    ed::CommandResult result = run("df.new");
+    if (result.ok) {
+        setStatusText("New Definition File: right-click the layer in the tree to create a widget");
     }
-    LayerId layerId = 1;
-    for (const auto& layer : definition_.layers) layerId = std::max(layerId, layer.id + 1);
-    EditorTab* tab = addTab({}, name, true);
-    Layer layer = CdsDefinition::makeLayer(*definition_.catalog, layerId, "Default", 1);
-    layer.dfName = name;
-    definition_.layers.push_back(std::move(layer));
-    definition_.fixParents();
-    tab->layerIds.insert(layerId);
-    refreshTree(*tab);
-    showLayer(*tab, *definition_.findLayer(layerId));
-    tree_->selectLayer(*definition_.findLayer(layerId));
-    setStatusText("New Definition File: right-click the layer in the tree to create a widget");
 }
 
 void EditorFrame::refreshTree(EditorTab& tab)
 {
     // only the layers of this Definition File are in the tree
-    tree_->setLayerFilter([ids = tab.layerIds](const Layer& layer) { return ids.count(layer.id) != 0; });
+    const std::set<LayerId> ids = tab.doc->layerIds;
+    tree_->setLayerFilter([ids](const Layer& layer) { return ids.count(layer.id) != 0; });
     tree_->setDefinition(&definition_);
-    tree_->setRootLabel(wxString::FromUTF8(tab.name.empty() ? tab.file.filename().string() : tab.name));
+    tree_->setRootLabel(wxString::FromUTF8(tab.doc->name.empty() ? tab.doc->file.filename().string() : tab.doc->name));
 }
 
 void EditorFrame::showLayer(EditorTab& tab, const Layer& layer)
 {
-    tab.shownLayer = layer.id;
+    tab.doc->shownLayer = layer.id;
     tab.canvas->setLayers({CanvasLayer{&layer, 0, 0, 0, 0}});
     updateInfo(tab);
 }
 
 void EditorFrame::updateInfo(EditorTab& tab)
 {
-    if (tab.shownLayer == 0) {
+    if (tab.doc->shownLayer == 0) {
         tab.info->SetLabel(wxEmptyString);
         return;
     }
-    const Layer* layer = definition_.findLayer(tab.shownLayer);
+    const Layer* layer = definition_.findLayer(tab.doc->shownLayer);
     if (layer == nullptr) return;
     tab.info->SetLabel(wxString::Format("Layer %s   ID %u   application %u   %lld x %lld      "
                                         "(drag widgets; Ctrl + wheel zooms, middle button pans)",
                                         layerName(*layer), static_cast<unsigned>(layer->id),
                                         static_cast<unsigned>(layer->appliId), static_cast<long long>(layer->width),
                                         static_cast<long long>(layer->height)));
-    setStatusText(wxString::Format("%zu layer%s", tab.layerIds.size(), tab.layerIds.size() == 1 ? "" : "s"), 3);
-}
-
-void EditorFrame::markModified(EditorTab& tab, bool modified)
-{
-    if (tab.modified == modified) return;
-    tab.modified = modified;
-    updateTabTitle(tab);
-    updateWindowTitle();
+    setStatusText(wxString::Format("%zu layer%s", tab.doc->layerIds.size(), tab.doc->layerIds.size() == 1 ? "" : "s"), 3);
 }
 
 bool EditorFrame::closeTab(EditorTab& tab, bool askToSave)
 {
-    if (askToSave && tab.modified) {
+    if (askToSave && tab.doc->modified()) {
         const int answer = askSave(this, tab);
         if (answer == wxID_CANCEL) return false;
-        if (answer == wxID_YES && !save(tab, tab.file.empty())) return false;
+        if (answer == wxID_YES && !save(tab, tab.doc->file.empty())) return false;
     }
     const int index = notebook_->GetPageIndex(tab.page);
     if (index == wxNOT_FOUND) return false;
@@ -852,9 +1206,12 @@ bool EditorFrame::closeTab(EditorTab& tab, bool askToSave)
 
 void EditorFrame::afterTabClosed(EditorTab* tab)
 {
+    // the page is gone: the document is closed (the change notice finds no tab for it)
     for (auto it = tabs_.begin(); it != tabs_.end(); ++it) {
         if (it->get() == tab) {
+            ed::Document* doc = tab->doc;
             tabs_.erase(it);
+            if (doc != nullptr) session_->closeDocument(*doc, true, nullptr);
             break;
         }
     }
@@ -873,35 +1230,24 @@ void EditorFrame::afterTabClosed(EditorTab* tab)
 
 bool EditorFrame::save(EditorTab& tab, bool saveAs)
 {
-    std::filesystem::path target = tab.file;
+    std::filesystem::path target = tab.doc->file;
     if (saveAs || target.empty()) {
-        wxFileDialog dialog(this, "Save Definition File", "", tab.name + ".xml",
+        wxFileDialog dialog(this, "Save Definition File", "", tab.doc->name + ".xml",
                             "Definition File (*.xml)|*.xml|All files (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
         if (dialog.ShowModal() != wxID_OK) return false;
         target = dialog.GetPath().ToStdString();
     }
-    std::vector<Layer*> layers = layersOf(definition_, tab.layerIds);
-    std::vector<const Layer*> pointers;
-    for (const Layer* layer : layers) pointers.push_back(layer);
-    DefinitionLoader loader(*definition_.catalog);
-    if (!loader.writeDefinitionFile(pointers, target)) {
-        logger()->error("cannot write {}", target.string());
-        wxMessageBox("Cannot write " + wxString::FromUTF8(target.string()), "ARINC 661 Editor", wxOK | wxICON_ERROR, this);
+    std::string error;
+    if (!session_->saveDocument(*tab.doc, target, &error, false)) {
+        logger()->error("{}", error);
+        wxMessageBox(wxString::FromUTF8("Cannot write " + target.string() + ": " + error), "ARINC 661 Editor", wxOK | wxICON_ERROR, this);
         return false;
     }
-    for (Layer* layer : layers) layer->file = target;
-    tab.file = target;
-    if (tab.name.starts_with("Default")) {
-        tab.name = target.stem().string();
-        for (Layer* layer : layers) layer->dfName = tab.name;
-        refreshTree(tab);
-    }
-    markModified(tab, false);
-    setStatusText(wxString::FromUTF8("Saved " + target.string()));
-    logger()->info("saved {}", target.string());
+    setStatusText(wxString::FromUTF8("Saved " + tab.doc->file.string()));
+    logger()->info("saved {}", tab.doc->file.string());
     auto& recent = recentFiles_;
-    recent.erase(std::remove(recent.begin(), recent.end(), target), recent.end());
-    recent.insert(recent.begin(), target);
+    recent.erase(std::remove(recent.begin(), recent.end(), tab.doc->file), recent.end());
+    recent.insert(recent.begin(), tab.doc->file);
     if (recent.size() > kMaxRecent) recent.resize(kMaxRecent);
     saveRecent();
     loadRecent();
@@ -910,7 +1256,7 @@ bool EditorFrame::save(EditorTab& tab, bool saveAs)
 
 bool EditorFrame::saveSnapshot(EditorTab& tab)
 {
-    wxFileDialog dialog(this, "Save a snapshot of the layer", "", tab.name + ".png", "PNG image (*.png)|*.png|All files (*.*)|*.*",
+    wxFileDialog dialog(this, "Save a snapshot of the layer", "", tab.doc->name + ".png", "PNG image (*.png)|*.png|All files (*.*)|*.*",
                         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dialog.ShowModal() != wxID_OK) return false;
     return tab.canvas->savePicture(dialog.GetPath().ToStdString());
@@ -959,70 +1305,25 @@ void EditorFrame::saveRecent()
 }
 
 // ---------------------------------------------------------------------------
-// undo / redo
+// undo / redo (the history of the command layer)
 // ---------------------------------------------------------------------------
 
-void EditorFrame::pushUndo(EditorTab& tab, const Layer& layer)
+void EditorFrame::undo(EditorTab& /*tab*/)
 {
-    const Widget* selected = tree_->selectedWidget();
-    tab.undo.push_back({layer.id, Layer(layer), selected != nullptr ? selected->id : 0});
-    if (tab.undo.size() > kMaxUndo) tab.undo.erase(tab.undo.begin());
-    tab.redo.clear();
-    updateUndoTools();
+    run("undo");
 }
 
-void EditorFrame::undo(EditorTab& tab)
+void EditorFrame::redo(EditorTab& /*tab*/)
 {
-    if (tab.undo.empty()) return;
-    EditorTab::Snapshot snapshot = std::move(tab.undo.back());
-    tab.undo.pop_back();
-    Layer* current = definition_.findLayer(snapshot.layer);
-    if (current == nullptr) return;
-    const Widget* selected = tree_->selectedWidget();
-    tab.redo.push_back({snapshot.layer, Layer(*current), selected != nullptr ? selected->id : 0});
-    *current = std::move(snapshot.content);
-    current->fixParents();
-    markModified(tab, true);
-    refreshTree(tab);
-    showLayer(tab, *current);
-    if (snapshot.selected != 0) {
-        if (const Widget* widget = current->findWidget(snapshot.selected); widget != nullptr) tree_->selectWidget(*current, widget);
-    } else {
-        tree_->selectLayer(*current);
-    }
-    setStatusText("Undone");
-    updateUndoTools();
-}
-
-void EditorFrame::redo(EditorTab& tab)
-{
-    if (tab.redo.empty()) return;
-    EditorTab::Snapshot snapshot = std::move(tab.redo.back());
-    tab.redo.pop_back();
-    Layer* current = definition_.findLayer(snapshot.layer);
-    if (current == nullptr) return;
-    const Widget* selected = tree_->selectedWidget();
-    tab.undo.push_back({snapshot.layer, Layer(*current), selected != nullptr ? selected->id : 0});
-    *current = std::move(snapshot.content);
-    current->fixParents();
-    markModified(tab, true);
-    refreshTree(tab);
-    showLayer(tab, *current);
-    if (snapshot.selected != 0) {
-        if (const Widget* widget = current->findWidget(snapshot.selected); widget != nullptr) tree_->selectWidget(*current, widget);
-    } else {
-        tree_->selectLayer(*current);
-    }
-    setStatusText("Redone");
-    updateUndoTools();
+    run("redo");
 }
 
 void EditorFrame::updateUndoTools()
 {
     if (toolBar_ == nullptr) return;
     const EditorTab* tab = currentTab();
-    toolBar_->EnableTool(ID_UNDO, tab != nullptr && !tab->undo.empty());
-    toolBar_->EnableTool(ID_REDO, tab != nullptr && !tab->redo.empty());
+    toolBar_->EnableTool(ID_UNDO, tab != nullptr && tab->doc->history.canUndo());
+    toolBar_->EnableTool(ID_REDO, tab != nullptr && tab->doc->history.canRedo());
 }
 
 // ---------------------------------------------------------------------------
@@ -1046,7 +1347,7 @@ void EditorFrame::onTreeSelection(const Layer* layer, const Widget* widget)
         tab->canvas->setHighlight(0);
     }
     // the canvas shows the layer of the selection (zoom and pan are kept)
-    if (tab->shownLayer != layer->id) showLayer(*tab, *layer);
+    if (tab->doc->shownLayer != layer->id) showLayer(*tab, *layer);
 }
 
 void EditorFrame::onWidgetClicked(EditorTab& tab, const Layer* layer, const Widget* widget)
@@ -1069,7 +1370,7 @@ void EditorFrame::onContextMenu(EditorTab& tab, Layer* layer, Widget* widget, co
         menu.Append(ID_CREATE_UNDER, "New widget...", "Create a widget in this layer");
         menu.AppendSeparator();
         menu.Append(ID_DELETE, "Delete layer", "Remove the layer from the Definition File");
-        menu.Enable(ID_DELETE, tab.layerIds.size() > 1);
+        menu.Enable(ID_DELETE, tab.doc->layerIds.size() > 1);
     } else {
         wxMenu* create = new wxMenu();
         create->Append(ID_CREATE_BEFORE, "Before", "Create a widget before this one");
@@ -1122,32 +1423,13 @@ void EditorFrame::deleteSelection()
 }
 
 // ---------------------------------------------------------------------------
-// edits
+// edits: every one is a command of the registry
 // ---------------------------------------------------------------------------
 
-void EditorFrame::addLayer(EditorTab& tab)
+void EditorFrame::addLayer(EditorTab& /*tab*/)
 {
-    LayerId layerId = 1;
-    for (const auto& layer : definition_.layers) layerId = std::max(layerId, layer.id + 1);
-    std::string name = "Default";
-    for (int i = 1;; ++i) {
-        bool taken = false;
-        for (const auto& layer : definition_.layers) {
-            if (layer.file == tab.file && layer.name == name) taken = true;
-        }
-        if (!taken) break;
-        name = "Default_" + std::to_string(i);
-    }
-    Layer layer = CdsDefinition::makeLayer(*definition_.catalog, layerId, name, 1);
-    layer.file = tab.file;
-    layer.dfName = tab.name;
-    definition_.layers.push_back(std::move(layer));
-    definition_.fixParents();
-    tab.layerIds.insert(layerId);
-    refreshTree(tab);
-    markModified(tab, true);
-    showLayer(tab, *definition_.findLayer(layerId));
-    tree_->selectLayer(*definition_.findLayer(layerId));
+    if (editingBlocked()) return;
+    run("layer.add");
 }
 
 void EditorFrame::addWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where)
@@ -1161,138 +1443,83 @@ void EditorFrame::addWidget(EditorTab& tab, Layer& layer, const Widget* parent, 
     createWidget(tab, layer, parent, sibling, where, dialog.chosen());
 }
 
-void EditorFrame::createWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where,
-                               const std::string& type)
+WidgetId EditorFrame::createWidget(EditorTab& /*tab*/, Layer& layer, const Widget* parent, const Widget* sibling, int where,
+                                   const std::string& type)
 {
-    std::set<WidgetId> ids = widgetIds(layer);
-    WidgetId id = 1;
-    while (ids.count(id) != 0) ++id;
-    std::set<std::string> names = widgetNames(layer);
-    std::string name = defaultWidgetName(type);
-    for (int i = 1; names.count(name) != 0; ++i) name = defaultWidgetName(type) + "_" + std::to_string(i);
-    pushUndo(tab, layer);
-    Widget widget = makeWidget(*definition_.catalog, type, id, name);
-    // position: next to the sibling, or at the top-left corner of the parent
-    std::int64_t x = 500;
-    std::int64_t y = 500;
+    if (editingBlocked()) return 0;
+    // the command layer places the new widget next to its sibling, names it, checks its type
+    ed::Value args = ed::object({{"layer", layer.id}, {"type", type}});
+    if (parent != nullptr) args["parent"] = parent->id;
     if (sibling != nullptr) {
-        x = sibling->posX();
-        y = sibling->posY() + sibling->sizeY() + 100;
+        args[where == 1 ? "before" : "after"] = sibling->id;
     }
-    if (widget.find("PosX") != nullptr) widget.setFromText("PosX", std::to_string(x), *definition_.catalog);
-    if (widget.find("PosY") != nullptr) widget.setFromText("PosY", std::to_string(y), *definition_.catalog);
-    if (parent == nullptr) {
-        auto* target = listHolding(layer.widgets, sibling != nullptr ? sibling->id : 0);
-        std::vector<Widget>& list = target != nullptr ? *target : layer.widgets;
-        auto it = sibling != nullptr ? std::find_if(list.begin(), list.end(), [&](const Widget& w) { return w.id == sibling->id; })
-                                     : list.end();
-        if (where == 2 && it != list.end()) ++it;
-        list.insert(it, std::move(widget));
-    } else {
-        // the container is looked up again in the layer: the model hands out const pointers
-        Widget* container = layer.findWidget(parent->id);
-        if (container == nullptr) {
-            layer.widgets.push_back(std::move(widget));
-        } else {
-            auto it = sibling != nullptr ? std::find_if(container->children.begin(), container->children.end(),
-                                                        [&](const Widget& w) { return w.id == sibling->id; })
-                                         : container->children.end();
-            if (where == 2 && it != container->children.end()) ++it;
-            container->children.insert(it, std::move(widget));
-        }
-    }
-    layer.fixParents();
-    refreshTree(tab);
-    markModified(tab, true);
+    const ed::CommandResult result = run("widget.add", args);
+    if (!result.ok || !at(result.value, "id").is_number_integer()) return 0;
+    const WidgetId id = static_cast<WidgetId>(at(result.value, "id").get<std::int64_t>());
     // the new widget is selected: its parameters are ready to be edited
-    showLayer(tab, layer);
-    if (const Widget* created = layer.findWidget(id); created != nullptr) tree_->selectWidget(layer, created);
-    setStatusText(wxString::FromUTF8("Created " + name + " (" + type + ")"));
+    if (Layer* current = definition_.findLayer(layer.id); current != nullptr) {
+        if (const Widget* created = current->findWidget(id); created != nullptr) tree_->selectWidget(*current, created);
+    }
+    setStatusText(wxString::FromUTF8("Created " + ed::stringOr(result.value, "name", "") + " (" + type + ")"));
+    return id;
 }
 
 void EditorFrame::deleteWidget(EditorTab& tab, Layer& layer, Widget& widget)
 {
-    pushUndo(tab, layer);
-    std::vector<Widget> removed;
-    if (eraseWidget(layer.widgets, widget.id, removed)) {
-        layer.fixParents();
-        tab.canvas->setHighlight(0);
-        properties_->clear();
-        refreshTree(tab);
-        markModified(tab, true);
-        tree_->selectLayer(layer);
-        tab.canvas->requestRefresh();
-    }
+    if (editingBlocked()) return;
+    tab.canvas->setHighlight(0);
+    properties_->clear();
+    run("widget.delete", ed::object({{"layer", layer.id}, {"widget", widget.id}}));
+    tree_->selectLayer(*definition_.findLayer(layer.id));
 }
 
 void EditorFrame::deleteLayer(EditorTab& tab, Layer& layer)
 {
-    if (tab.layerIds.size() <= 1) return;
-    auto it = std::find_if(definition_.layers.begin(), definition_.layers.end(), [&](const Layer& l) { return l.id == layer.id; });
-    if (it == definition_.layers.end()) return;
-    definition_.layers.erase(it);
-    definition_.fixParents();
-    tab.layerIds.erase(layer.id);
-    // the snapshots refer to the layers of the document: the stacks are dropped with a layer
-    tab.undo.clear();
-    tab.redo.clear();
-    refreshTree(tab);
-    markModified(tab, true);
-    const std::vector<Layer*> layers = layersOf(definition_, tab.layerIds);
-    if (!layers.empty()) {
-        showLayer(tab, *layers.front());
-        tree_->selectLayer(*layers.front());
-    }
-    updateUndoTools();
+    if (editingBlocked()) return;
+    tab.canvas->setHighlight(0);
+    properties_->clear();
+    run("layer.delete", ed::object({{"layer", layer.id}}));
 }
 
-void EditorFrame::onPropertyEdited(EditorTab& tab, const Widget* widget, const std::string& name, const std::string& raw)
+void EditorFrame::onPropertyEdited(EditorTab& /*tab*/, const Widget* widget, const std::string& name, const std::string& raw)
 {
+    if (editingBlocked()) return;
     Layer* layer = nullptr;
     for (auto& candidate : definition_.layers) {
         if (candidate.findWidget(widget->id) == widget) layer = &candidate;
     }
     if (layer == nullptr) return;
-    Widget* target = layer->findWidget(widget->id);
-    if (target == nullptr) return;
     if (name == "Name") {
-        if (raw.empty() || raw == target->name) return;
-        pushUndo(tab, *layer);
-        target->name = raw;
-        refreshTree(tab);
-        tree_->selectWidget(*layer, target);
-        properties_->showWidget(target, layer);
-    } else {
-        const Prop* before = target->find(name);
-        const std::string previous = before != nullptr ? before->raw : std::string();
-        pushUndo(tab, *layer);
-        std::string error;
-        if (!target->setFromText(name, raw, *definition_.catalog, &definition_.graphics, &error) && !error.empty()) {
-            logger()->warn("{}: {}", target->name, error);
-        }
-        const Prop* after = target->find(name);
-        if (after != nullptr && after->raw == previous) {
-            tab.undo.pop_back(); // nothing changed
-            updateUndoTools();
-            return;
-        }
-        tab.canvas->requestRefresh();
+        if (raw.empty() || raw == widget->name) return;
+        const ed::CommandResult result = run("widget.rename", ed::object({{"layer", layer->id}, {"widget", widget->id}, {"name", raw}}));
+        if (!result.ok) tree_->selectWidget(*layer, widget);
+        return;
     }
-    markModified(tab, true);
-    updateUndoTools();
+    // the command checks the value against the catalogue: a bad one is refused, the grid shows the old value again
+    const ed::CommandResult result = run("param.set", ed::object({{"layer", layer->id}, {"widget", widget->id}, {"name", name}, {"value", raw}}));
+    if (!result.ok && properties_->widget() != nullptr) properties_->refreshValues();
 }
 
-void EditorFrame::onDragStarted(EditorTab& tab, Layer& layer, Widget& widget)
+void EditorFrame::onDragStarted(EditorTab& /*tab*/, Layer& layer, Widget& widget)
 {
-    pushUndo(tab, layer);
+    if (session_->inScript()) return;
+    dragging_ = true;
+    // the whole move is one entry of the history
+    session_->beginGroup("перемещён виджет " + std::to_string(widget.id) + " (" + widget.name + ") в слой " + std::to_string(layer.id), "drag");
 }
 
-void EditorFrame::onDragged(EditorTab& tab, Layer& layer, Widget& widget, std::int64_t x, std::int64_t y)
+void EditorFrame::onDragged(EditorTab& /*tab*/, Layer& layer, Widget& widget, std::int64_t x, std::int64_t y)
 {
-    widget.setFromText("PosX", std::to_string(x), *definition_.catalog);
-    widget.setFromText("PosY", std::to_string(y), *definition_.catalog);
-    markModified(tab, true);
-    if (properties_->widget() != nullptr && properties_->widget()->id == widget.id) properties_->refreshValues();
+    if (!dragging_) return;
+    run("widget.move", ed::object({{"layer", layer.id}, {"widget", widget.id}, {"x", x}, {"y", y}}));
+}
+
+void EditorFrame::onDragEnded(EditorTab& /*tab*/, Layer& /*layer*/, Widget& /*widget*/)
+{
+    if (!dragging_) return;
+    dragging_ = false;
+    session_->endGroup();
+    refreshAfterChange();
 }
 
 // ---------------------------------------------------------------------------
@@ -1328,7 +1555,7 @@ void EditorFrame::setZoom(double factor)
     updateZoomChoice();
 }
 
-void EditorFrame::onZoomChoice(wxCommandEvent& event)
+void EditorFrame::onZoomChoice(wxCommandEvent& /*event*/)
 {
     const wxString text = zoomChoice_->GetValue();
     EditorTab* tab = currentTab();
@@ -1371,23 +1598,23 @@ void EditorFrame::onLogAppend(LogLevel level)
 void EditorFrame::onRunServer(wxCommandEvent&)
 {
     EditorTab* tab = currentTab();
-    if (tab == nullptr || tab->file.empty()) {
+    if (tab == nullptr || tab->doc->file.empty()) {
         wxMessageBox("Save the Definition File first", "Start server on this DF", wxOK | wxICON_INFORMATION, this);
         return;
     }
-    if (tab->modified && !save(*tab, false)) return;
-    runProgram(this, config_, tab->file, "server", "Start server on this DF");
+    if (tab->doc->modified() && !save(*tab, false)) return;
+    runProgram(this, config_, tab->doc->file, "server", "Start server on this DF");
 }
 
 void EditorFrame::onOpenClient(wxCommandEvent&)
 {
     EditorTab* tab = currentTab();
-    if (tab == nullptr || tab->file.empty()) {
+    if (tab == nullptr || tab->doc->file.empty()) {
         wxMessageBox("Save the Definition File first", "Open client on this DF", wxOK | wxICON_INFORMATION, this);
         return;
     }
-    if (tab->modified && !save(*tab, false)) return;
-    runProgram(this, config_, tab->file, "client", "Open client on this DF");
+    if (tab->doc->modified() && !save(*tab, false)) return;
+    runProgram(this, config_, tab->doc->file, "client", "Open client on this DF");
 }
 
 void EditorFrame::onSpecification(wxCommandEvent&)
@@ -1406,18 +1633,36 @@ void EditorFrame::onSpecification(wxCommandEvent&)
 
 void EditorFrame::onClose(wxCloseEvent& event)
 {
+    // the automated screenshot runs close without asking (their documents are not kept)
+    if (startup().screenshotMode()) {
+        if (script_ != nullptr && script_->busy()) {
+            wxBusyCursor busy;
+            while (script_->busy()) wxYield();
+        }
+        stopServer();
+        closeWindow();
+        return;
+    }
     for (const auto& tab : tabs_) {
-        if (!tab->modified) continue;
+        if (!tab->doc->modified()) continue;
         const int answer = askSave(this, *tab);
         if (answer == wxID_CANCEL) {
             event.Veto();
             return;
         }
-        if (answer == wxID_YES && !save(*tab, tab->file.empty())) {
+        if (answer == wxID_YES && !save(*tab, tab->doc->file.empty())) {
             event.Veto();
             return;
         }
     }
+    // the worker of the console and the server end before the session goes away
+    if (script_ != nullptr) {
+        if (script_->busy()) {
+            wxBusyCursor busy;
+            while (script_->busy()) wxYield();
+        }
+    }
+    stopServer();
     closeWindow();
 }
 

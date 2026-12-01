@@ -8,6 +8,8 @@
 #include <wx/choicdlg.h>
 #include <wx/dcbuffer.h>
 #include <wx/defs.h>
+#include <wx/image.h>
+#include <wx/mstream.h>
 #include <wx/textdlg.h>
 
 #include "arinc661/core/logging.h"
@@ -281,6 +283,7 @@ void LayerCanvas::nudgeHighlighted(std::int64_t dx, std::int64_t dy)
         if (widget == nullptr || widget->find("PosX") == nullptr || widget->find("PosY") == nullptr) continue;
         if (onDragStarted) onDragStarted(*layer, *widget);
         if (onDragged) onDragged(*layer, *widget, widget->posX() + dx, widget->posY() + dy);
+        if (onDragEnded) onDragEnded(*layer, *widget);
         requestRefresh();
         return;
     }
@@ -472,6 +475,7 @@ void LayerCanvas::onMouse(wxMouseEvent& event)
         }
         if (event.LeftUp() && dragging_) {
             dragging_ = false;
+            if (dragNotified_ && dragWidget_ != nullptr && dragLayer_ != nullptr && onDragEnded) onDragEnded(*dragLayer_, *dragWidget_);
             dragLayer_ = nullptr;
             dragWidget_ = nullptr;
             if (mouseCaptured_) {
@@ -653,6 +657,20 @@ wxImage LayerCanvas::captureImage()
         }
     }
     return image;
+}
+
+bool LayerCanvas::pictureToPng(std::string& png, int& width, int& height)
+{
+    wxImage image = captureImage();
+    if (!image.IsOk()) return false;
+    wxMemoryOutputStream stream;
+    if (!image.SaveFile(stream, wxBITMAP_TYPE_PNG)) return false;
+    const std::size_t size = static_cast<std::size_t>(stream.GetSize());
+    png.resize(size);
+    if (size > 0) stream.CopyTo(png.data(), size);
+    width = image.GetWidth();
+    height = image.GetHeight();
+    return true;
 }
 
 bool LayerCanvas::savePicture(const std::filesystem::path& file)

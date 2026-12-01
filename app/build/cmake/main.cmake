@@ -23,6 +23,9 @@ message(STATUS "j661: compiler ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VER
 # ---- libraries: business logic first, drawing and GUI last -----------------
 add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-core")   # ARINC 661 model, DF XML, protocol, runtime (GUI-free)
 add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-net")    # UA <-> CDS transports (Boost.Asio, GUI-free)
+add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-editor-core") # command layer over the opened DF: registry, history, hints, settings (GUI-free)
+add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-script")   # Lua 5.4 + sol2: every command as a Lua function in a sandbox (GUI-free)
+add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-rpc")    # JSON-RPC 2.0 over HTTP on 127.0.0.1: the local management server (Boost.Asio, GUI-free)
 add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-gl")     # reentrant glad (OpenGL 3.3 core, GLAD MX)
 add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-render") # OpenGL renderer for layers/widgets
 add_subdirectory("${J661_SOURCE_DIR}/projects/lib/arinc661-ui-wx")  # wxWidgets windows, panels, canvas host

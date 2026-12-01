@@ -1,0 +1,14 @@
+{
+  "id": "unk_b27cc259c785694a",
+  "revision": 2,
+  "question": "What does 'без экрана' (without a screen) mean for the self-check J661_SMOKE: a headless run with no display at all, or an off-screen run like --screenshot (window rendered off screen, no focus)?",
+  "severity": "medium",
+  "domain": "features",
+  "status": "resolved",
+  "probes": [
+    "Ask the person whether a CI/build-server run without any display is needed"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Decided: J661_SMOKE=rpc runs like --screenshot (window drawn off screen, no focus): the OpenGL canvas needs a display for the screenshot command, so a run without any display is not possible on Linux; the check works with a locked session. Documented in the README (section 9)."
+}

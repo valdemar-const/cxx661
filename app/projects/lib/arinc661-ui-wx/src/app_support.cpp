@@ -32,6 +32,15 @@
 
 namespace arinc661::wxui {
 
+void WxMainThreadQueue::post(std::function<void()> task)
+{
+    if (wxIsMainThread() || wxTheApp == nullptr) {
+        task();
+        return;
+    }
+    wxTheApp->CallAfter(std::move(task));
+}
+
 namespace {
 #if defined(__WXGTK__) && !defined(__WXGTK4__)
 // libgtk is linked through wxWidgets; declared here to avoid a dependency on the GTK headers
