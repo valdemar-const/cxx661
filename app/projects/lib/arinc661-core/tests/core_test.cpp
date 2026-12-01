@@ -572,3 +572,29 @@ TEST_F(RuntimeTest, MalformedMessageIsReportedWithoutCrashing)
     EXPECT_TRUE(reply.empty());
     EXPECT_EQ(stats.blocks, 0u);
 }
+
+TEST_F(RuntimeTest, HitTestPicksTheDeepestTopmostVisibleWidget)
+{
+    Layer& layer = def.layers.front();
+    // a click on the combo box inside the panel hits the combo box, not its container
+    const Widget* hit = hitTest(layer, 4000, 2000);
+    ASSERT_NE(hit, nullptr);
+    EXPECT_EQ(hit->id, 2u);
+    // a click elsewhere in the panel hits the panel
+    hit = hitTest(layer, 9000, 9000);
+    ASSERT_NE(hit, nullptr);
+    EXPECT_EQ(hit->id, 1u);
+    // outside every widget: nothing
+    EXPECT_EQ(hitTest(layer, 20000, 20000), nullptr);
+    // a disabled widget is not hit by the runtime, but the editor can still pick it
+    Widget* combo = layer.findWidget(2);
+    ASSERT_NE(combo, nullptr);
+    combo->set("Enable", PropValue(false), *catalog);
+    EXPECT_EQ(hitTest(layer, 4000, 2000)->id, 1u);
+    hit = hitTest(layer, 4000, 2000, false);
+    ASSERT_NE(hit, nullptr);
+    EXPECT_EQ(hit->id, 2u);
+    // a hidden widget hides its children as well
+    combo->set("Visible", PropValue(false), *catalog);
+    EXPECT_EQ(hitTest(layer, 4000, 2000, false)->id, 1u);
+}

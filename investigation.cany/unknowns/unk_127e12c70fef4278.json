@@ -1,14 +1,15 @@
 {
   "id": "unk_127e12c70fef4278",
-  "revision": 1,
+  "revision": 2,
   "question": "Which editor/client menu items of the original have no counterpart in the port yet (Search, Set Background, Background Parameters, Settings, Convert, Undo/Redo, Align/Distribute, Open recent DFs persistence, plugin menus Scenarios/Scripting)?",
   "severity": "low",
   "domain": "features",
-  "status": "open",
+  "status": "resolved",
   "probes": [
     "Compare the menu bar of the port's windows with the report of the original menus (EditorMenuFactory.java, ClientWrapper.java)",
     "Ask the person which of these they need first"
   ],
   "evidence_for": [],
-  "evidence_against": []
+  "evidence_against": [],
+  "resolution": "Undo/Redo (Ctrl+Z/Ctrl+Y, snapshots of a layer per edit) and the persistence of the recent DFs (settings store, File > Open recent and the welcome page) now exist in the editor. Still without counterpart: Search (replaced by the filter box of the tree), Set Background, Settings, Convert, Align/Distribute and the plugin menus (Scenarios, Scripting); they stay out of this version."
 }

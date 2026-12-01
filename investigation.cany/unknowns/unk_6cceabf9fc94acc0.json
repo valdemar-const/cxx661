@@ -1,0 +1,16 @@
+{
+  "id": "unk_6cceabf9fc94acc0",
+  "revision": 2,
+  "question": "Why does the editor show no preview of the Definition File being created (centre of the window blank)?",
+  "severity": "critical",
+  "domain": "layout",
+  "status": "resolved",
+  "probes": [
+    "Run the editor interactively (not --screenshot) with the person's saved layout and dump the GTK widget tree (J661_GTK_DUMP=<file>)",
+    "Compare with an empty config (XDG_CONFIG_HOME on an empty directory)",
+    "Read wxAuiManager::LoadPerspective / wxAuiPaneInfo::SafeSet in wxWidgets 3.3.4"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "The centre pane of the editor (wxAuiNotebook with the DF tabs and canvas) and of the client (element panel) were added without a name, so wxAuiManager gave them a random one; the saved layout (~/.config/j661.conf) stores the pane states by name and LoadPerspective hides every pane first, so on the next launch the centre pane never got its 'shown' state back and stayed hidden (GTK dump: vis=0 map=0, pane shown=0). The screenshot checks draw the window off screen and skip the saved layout, so they never showed it. Fixed in app_support (addCentrePane with the stable names 'documents'/'element', applyPerspective keeps unknown panes visible and re-applies the caption icons that SafeSet drops, Reset layout applies immediately); verified on the real screen with the person's stale layout copied under a temporary XDG_CONFIG_HOME, and by J661_SMOKE=layout (round trip, layout without the centre entry, reset: all shown)."
+}

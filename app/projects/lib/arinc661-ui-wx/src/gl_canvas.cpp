@@ -3,7 +3,7 @@
 #include <glad/gl.h> // before any other GL header (wx includes <GL/gl.h> on X11)
 
 #include <algorithm>
-#include <vector>
+#include <cmath>
 
 #include <wx/choicdlg.h>
 #include <wx/dcbuffer.h>
@@ -23,7 +23,8 @@ std::shared_ptr<spdlog::logger> logger()
     return log::get(log::render);
 }
 
-/// Pixel format of the canvas: RGBA, double buffered, 24-bit depth.
+/// Pixel format of the canvas: RGBA, double buffered (no tearing while the
+/// pane is resized), 24-bit depth.
 wxGLAttributes canvasAttributes()
 {
     wxGLAttributes attrs;
@@ -46,6 +47,9 @@ std::vector<std::string> stringArray(const Widget& widget, const char* name)
     return {};
 }
 
+constexpr double kMinZoom = 0.1;
+constexpr double kMaxZoom = 16.0;
+
 } // namespace
 
 wxBEGIN_EVENT_TABLE(LayerCanvas, wxGLCanvas)
@@ -54,18 +58,23 @@ wxBEGIN_EVENT_TABLE(LayerCanvas, wxGLCanvas)
     EVT_ERASE_BACKGROUND(LayerCanvas::onEraseBackground)
     EVT_LEFT_DOWN(LayerCanvas::onMouse)
     EVT_LEFT_UP(LayerCanvas::onMouse)
+    EVT_MIDDLE_DOWN(LayerCanvas::onMouse)
+    EVT_MIDDLE_UP(LayerCanvas::onMouse)
     EVT_MOTION(LayerCanvas::onMouse)
+    EVT_MOUSEWHEEL(LayerCanvas::onMouse)
+    EVT_CONTEXT_MENU(LayerCanvas::onContextMenuEvent)
+    EVT_MOUSE_CAPTURE_LOST(LayerCanvas::onCaptureLost)
     EVT_TIMER(wxID_ANY, LayerCanvas::onTimer)
 wxEND_EVENT_TABLE()
 
 LayerCanvas::LayerCanvas(wxWindow* parent, CdsDefinition& def, CdsRuntime* runtime, render::TextRasterizer& text,
                          render::ImageLoader& images, const Color& background)
-    : wxGLCanvas(parent, canvasAttributes(), wxID_ANY, wxDefaultPosition, wxDefaultSize, wxFULL_REPAINT_ON_RESIZE,
-                 "ARINC 661 display"),
+    : wxGLCanvas(parent, canvasAttributes(), wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                  wxFULL_REPAINT_ON_RESIZE | wxWANTS_CHARS, "ARINC 661 display"),
       def_(def), runtime_(runtime), text_(text), images_(images), background_(background), timer_(this)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
-    SetMinSize(wxSize(200, 200));
+    SetMinSize(wxSize(FromDIP(200), FromDIP(200)));
     // OpenGL 3.3 Core profile, forward compatible (no deprecated entry points)
     wxGLContextAttrs contextAttributes;
     contextAttributes.CoreProfile().MajorVersion(3).MinorVersion(3).ForwardCompatible().PlatformDefaults().EndList();
@@ -75,16 +84,25 @@ LayerCanvas::LayerCanvas(wxWindow* parent, CdsDefinition& def, CdsRuntime* runti
 LayerCanvas::~LayerCanvas()
 {
     timer_.Stop();
+    onFrame = nullptr;
     if (glReady_ && context_ != nullptr && context_->IsOK() && SetCurrent(*context_)) {
         renderer_->shutdown(glad_);
     }
     renderer_.reset();
     context_.reset();
+    if (onDestroyed) onDestroyed(this);
 }
 
 void LayerCanvas::setLayers(std::vector<CanvasLayer> layers)
 {
     layers_ = std::move(layers);
+    requestRefresh();
+}
+
+void LayerCanvas::setDisplaySize(int width, int height)
+{
+    displayWidth_ = std::max(width, 0);
+    displayHeight_ = std::max(height, 0);
     requestRefresh();
 }
 
@@ -145,47 +163,59 @@ bool LayerCanvas::ensureContext()
     return true;
 }
 
-void LayerCanvas::setZoom(double zoom)
+// ---------------------------------------------------------------------------
+// geometry: units -> pixels
+// ---------------------------------------------------------------------------
+
+double LayerCanvas::scaleFor(const Layer& layer) const
 {
-    zoom_ = std::clamp(zoom, 0.25, 8.0);
-    requestRefresh();
+    const wxSize size = GetClientSize();
+    const int cw = std::max(size.GetWidth(), 1);
+    const int ch = std::max(size.GetHeight(), 1);
+    double scale = 1.0;
+    if (displayWidth_ > 0 && displayHeight_ > 0) {
+        // a display: it fits the pane, the layers follow
+        scale = std::min(static_cast<double>(cw) / displayWidth_, static_cast<double>(ch) / displayHeight_);
+    } else if (layer.width > 0 && layer.height > 0) {
+        scale = std::min(static_cast<double>(cw) / layer.width, static_cast<double>(ch) / layer.height);
+    }
+    return scale * zoom_;
+}
+
+wxPoint LayerCanvas::originFor(const Layer& layer) const
+{
+    const wxSize size = GetClientSize();
+    const double s = scaleFor(layer);
+    int ox = 0;
+    int oy = 0;
+    if (displayWidth_ > 0 && displayHeight_ > 0) {
+        ox = static_cast<int>((size.GetWidth() - displayWidth_ * s) / 2.0);
+        oy = static_cast<int>((size.GetHeight() - displayHeight_ * s) / 2.0);
+    } else {
+        ox = static_cast<int>((size.GetWidth() - layer.width * s) / 2.0);
+        oy = static_cast<int>((size.GetHeight() - layer.height * s) / 2.0);
+    }
+    return wxPoint(ox + pan_.x, oy + pan_.y);
 }
 
 wxRect LayerCanvas::layerRect(const Layer& layer) const
 {
-    const wxSize size = GetClientSize();
-    wxRect rect(0, 0, size.GetWidth(), size.GetHeight());
-    if (layer.width > 0 && layer.height > 0 && size.GetWidth() > 0 && size.GetHeight() > 0) {
-        const double aspect = static_cast<double>(layer.width) / static_cast<double>(layer.height);
-        int w = size.GetWidth();
-        int h = static_cast<int>(static_cast<double>(w) / aspect);
-        if (h > size.GetHeight()) {
-            h = size.GetHeight();
-            w = static_cast<int>(static_cast<double>(h) * aspect);
+    const double s = scaleFor(layer);
+    const wxPoint origin = originFor(layer);
+    if (displayWidth_ > 0 && displayHeight_ > 0) {
+        for (const CanvasLayer& entry : layers_) {
+            if (entry.layer != &layer || entry.width <= 0 || entry.height <= 0) continue;
+            return wxRect(origin.x + static_cast<int>(entry.x * s), origin.y + static_cast<int>(entry.y * s),
+                          static_cast<int>(entry.width * s), static_cast<int>(entry.height * s));
         }
-        // zoomed layers grow around the centre of the canvas (the overflow is clipped)
-        w = static_cast<int>(static_cast<double>(w) * zoom_);
-        h = static_cast<int>(static_cast<double>(h) * zoom_);
-        rect = wxRect((size.GetWidth() - w) / 2, (size.GetHeight() - h) / 2, w, h);
     }
-    return rect;
+    return wxRect(origin.x, origin.y, static_cast<int>(layer.width * s), static_cast<int>(layer.height * s));
 }
 
 render::LayerViewport LayerCanvas::viewportFor(const Layer& layer) const
 {
     render::LayerViewport v;
     v.canvasHeight = std::max(GetClientSize().GetHeight(), 1);
-    for (const CanvasLayer& entry : layers_) {
-        if (entry.layer != &layer) continue;
-        if (entry.width > 0 && entry.height > 0) {
-            v.x = entry.x;
-            v.y = entry.y;
-            v.width = entry.width;
-            v.height = entry.height;
-            return v;
-        }
-        break;
-    }
     const wxRect rect = layerRect(layer);
     v.x = rect.GetX();
     v.y = rect.GetY();
@@ -193,6 +223,72 @@ render::LayerViewport LayerCanvas::viewportFor(const Layer& layer) const
     v.height = rect.GetHeight();
     return v;
 }
+
+std::pair<double, double> LayerCanvas::layerUnitsAt(const Layer& layer, wxPoint px) const
+{
+    const wxRect rect = layerRect(layer);
+    double x = 0.0;
+    double y = 0.0;
+    render::Renderer::pixelToLayer(layer, viewportFor(layer), px.x - rect.GetX(), px.y - rect.GetY(), x, y);
+    return {x, y};
+}
+
+const Layer* LayerCanvas::layerAt(wxPoint px) const
+{
+    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
+        if (it->layer == nullptr || !it->layer->visible) continue;
+        if (layerRect(*it->layer).Contains(px)) return it->layer;
+    }
+    return nullptr;
+}
+
+void LayerCanvas::setZoom(double zoom, const wxPoint* anchor)
+{
+    const double next = std::clamp(zoom, kMinZoom, kMaxZoom);
+    if (anchor != nullptr && !layers_.empty() && next != zoom_) {
+        // the layer point under the anchor stays under it
+        const Layer& reference = *layers_.front().layer;
+        const wxPoint fitted = originFor(reference) - pan_;
+        const double k = next / zoom_;
+        pan_.x = wxRound(anchor->x - fitted.x - (anchor->x - fitted.x - pan_.x) * k);
+        pan_.y = wxRound(anchor->y - fitted.y - (anchor->y - fitted.y - pan_.y) * k);
+    }
+    zoom_ = next;
+    requestRefresh();
+}
+
+void LayerCanvas::zoomToFit()
+{
+    zoom_ = 1.0;
+    pan_ = wxPoint(0, 0);
+    requestRefresh();
+}
+
+std::int64_t LayerCanvas::snap(std::int64_t value) const
+{
+    if (snapStep_ <= 0) return value;
+    const std::int64_t half = snapStep_ / 2;
+    return ((value + (value >= 0 ? half : -half)) / snapStep_) * snapStep_;
+}
+
+void LayerCanvas::nudgeHighlighted(std::int64_t dx, std::int64_t dy)
+{
+    if (highlight_ == 0 || runtime_ != nullptr) return;
+    for (const CanvasLayer& entry : layers_) {
+        if (entry.layer == nullptr) continue;
+        Layer* layer = def_.findLayer(entry.layer->id);
+        Widget* widget = layer != nullptr ? layer->findWidget(highlight_) : nullptr;
+        if (widget == nullptr || widget->find("PosX") == nullptr || widget->find("PosY") == nullptr) continue;
+        if (onDragStarted) onDragStarted(*layer, *widget);
+        if (onDragged) onDragged(*layer, *widget, widget->posX() + dx, widget->posY() + dy);
+        requestRefresh();
+        return;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// painting
+// ---------------------------------------------------------------------------
 
 void LayerCanvas::onSize(wxSizeEvent&)
 {
@@ -228,6 +324,7 @@ bool LayerCanvas::drawFrame()
         if (entry.layer == nullptr || !entry.layer->visible) continue;
         const render::LayerViewport viewport = viewportFor(*entry.layer);
         if (viewport.empty()) continue;
+        glad_.Disable(GL_SCISSOR_TEST);
         renderer_->renderLayer(glad_, *entry.layer, viewport, runtime_, options_);
     }
     glad_.Disable(GL_SCISSOR_TEST);
@@ -247,31 +344,191 @@ void LayerCanvas::onPaint(wxPaintEvent&)
     }
 }
 
-const Layer* LayerCanvas::layerAt(wxPoint px, int& localX, int& localY) const
+// ---------------------------------------------------------------------------
+// mouse
+// ---------------------------------------------------------------------------
+
+Widget* LayerCanvas::mutableWidgetAt(wxPoint px, Layer** layerOut)
 {
-    for (auto it = layers_.rbegin(); it != layers_.rend(); ++it) {
-        if (it->layer == nullptr || !it->layer->visible) continue;
-        const render::LayerViewport v = viewportFor(*it->layer);
-        if (px.x >= v.x && px.y >= v.y && px.x < v.x + v.width && px.y < v.y + v.height) {
-            localX = px.x - v.x;
-            localY = px.y - v.y;
-            return it->layer;
+    if (layerOut != nullptr) *layerOut = nullptr;
+    const Layer* layer = layerAt(px);
+    if (layer == nullptr) return nullptr;
+    Layer* mutableLayer = def_.findLayer(layer->id);
+    if (mutableLayer == nullptr) return nullptr;
+    const auto [x, y] = layerUnitsAt(*layer, px);
+    // in the editor every visible widget can be picked, disabled ones included
+    const Widget* hit = hitTest(*layer, x, y, runtime_ != nullptr);
+    if (hit == nullptr) return nullptr;
+    if (layerOut != nullptr) *layerOut = mutableLayer;
+    return mutableLayer->findWidget(hit->id);
+}
+
+void LayerCanvas::updateCursor(wxPoint px)
+{
+    if (runtime_ == nullptr) {
+        // a movable widget under the pointer: hand; while dragging: sizing
+        Layer* layer = nullptr;
+        Widget* widget = mutableWidgetAt(px, &layer);
+        const bool movable = widget != nullptr && widget->find("PosX") != nullptr && widget->find("PosY") != nullptr;
+        SetCursor(wxStockCursor(movable ? wxCURSOR_HAND : wxCURSOR_ARROW));
+        if (layer != nullptr && onCursorMoved) {
+            const auto [x, y] = layerUnitsAt(*layer, px);
+            onCursorMoved(layer, x, y);
+        } else if (onCursorMoved) {
+            onCursorMoved(nullptr, 0.0, 0.0);
+        }
+        return;
+    }
+    if (onCursorMoved) {
+        if (const Layer* hit = layerAt(px); hit != nullptr) {
+            const auto [x, y] = layerUnitsAt(*hit, px);
+            onCursorMoved(hit, x, y);
+        } else {
+            onCursorMoved(nullptr, 0.0, 0.0);
         }
     }
-    return nullptr;
 }
 
 void LayerCanvas::onMouse(wxMouseEvent& event)
 {
+    const wxPoint px = event.GetPosition();
+
+    // --- the view: middle button drags the view, the wheel scrolls, Ctrl + wheel zooms ---
+    if (event.ButtonDown(wxMOUSE_BTN_MIDDLE)) {
+        panning_ = true;
+        panStart_ = px;
+        CaptureMouse();
+        mouseCaptured_ = true;
+        SetCursor(wxStockCursor(wxCURSOR_SIZING));
+        return;
+    }
+    if (panning_ && event.Dragging()) {
+        pan_ += px - panStart_;
+        panStart_ = px;
+        requestRefresh();
+        return;
+    }
+    if (event.ButtonUp(wxMOUSE_BTN_MIDDLE)) {
+        panning_ = false;
+        if (mouseCaptured_) {
+            ReleaseMouse();
+            mouseCaptured_ = false;
+        }
+        SetCursor(wxStockCursor(wxCURSOR_ARROW));
+        return;
+    }
+    if (event.GetWheelRotation() != 0) {
+        const int delta = std::max(event.GetWheelDelta(), 1);
+        int steps = event.GetWheelRotation() / delta;
+        if (steps == 0) steps = event.GetWheelRotation() > 0 ? 1 : -1;
+        if (event.ControlDown() || event.MetaDown()) {
+            setZoom(zoom_ * std::pow(1.15, steps), &px);
+        } else if (event.ShiftDown()) {
+            pan_.x -= steps * FromDIP(60);
+            requestRefresh();
+        } else {
+            pan_.y -= steps * FromDIP(60);
+            requestRefresh();
+        }
+        return;
+    }
+
+    // --- the editor: pick, drag, context menu ---
+    if (runtime_ == nullptr) {
+        if (event.LeftDown()) {
+            Layer* layer = nullptr;
+            Widget* widget = mutableWidgetAt(px, &layer);
+            if (layer != nullptr) {
+                if (onWidgetClicked) onWidgetClicked(layer, widget);
+                if (widget != nullptr && widget->find("PosX") != nullptr && widget->find("PosY") != nullptr) {
+                    dragging_ = true;
+                    dragNotified_ = false;
+                    pressPoint_ = px;
+                    dragOriginX_ = widget->posX();
+                    dragOriginY_ = widget->posY();
+                    dragLayer_ = layer;
+                    dragWidget_ = widget;
+                    CaptureMouse();
+                    mouseCaptured_ = true;
+                    SetCursor(wxStockCursor(wxCURSOR_SIZING));
+                }
+            } else if (onWidgetClicked) {
+                onWidgetClicked(nullptr, nullptr); // outside every layer: the selection is cleared
+            }
+            return;
+        }
+        if (dragging_ && event.Dragging()) {
+            const auto [x0, y0] = layerUnitsAt(*dragLayer_, pressPoint_);
+            const auto [x1, y1] = layerUnitsAt(*dragLayer_, px);
+            const std::int64_t nx = snap(dragOriginX_ + static_cast<std::int64_t>(std::llround(x1 - x0)));
+            const std::int64_t ny = snap(dragOriginY_ + static_cast<std::int64_t>(std::llround(y1 - y0)));
+            if (!dragNotified_) {
+                dragNotified_ = true;
+                if (onDragStarted) onDragStarted(*dragLayer_, *dragWidget_);
+            }
+            if (onDragged) onDragged(*dragLayer_, *dragWidget_, nx, ny);
+            requestRefresh();
+            return;
+        }
+        if (event.LeftUp() && dragging_) {
+            dragging_ = false;
+            dragLayer_ = nullptr;
+            dragWidget_ = nullptr;
+            if (mouseCaptured_) {
+                ReleaseMouse();
+                mouseCaptured_ = false;
+            }
+            SetCursor(wxStockCursor(wxCURSOR_ARROW));
+            return;
+        }
+        if (event.Moving() || event.Dragging()) {
+            updateCursor(px);
+            event.Skip();
+        }
+        return;
+    }
+
+    // --- the server: the widgets react to the pointer ---
     if (event.LeftDown()) {
         handlePointer(event, CdsRuntime::PointerAction::Down);
     } else if (event.LeftUp()) {
         handlePointer(event, CdsRuntime::PointerAction::Up);
     } else if (event.Dragging() && mouseCaptured_) {
         handlePointer(event, CdsRuntime::PointerAction::Move);
+    } else if (event.Moving()) {
+        updateCursor(px);
+        event.Skip();
     } else {
         event.Skip();
     }
+}
+
+void LayerCanvas::onContextMenuEvent(wxContextMenuEvent& event)
+{
+    if (runtime_ != nullptr || !onContextMenu) {
+        event.Skip();
+        return;
+    }
+    wxPoint screen = event.GetPosition(); // screen coordinates; (-1, -1) from the keyboard
+    if (screen.x < 0 || screen.y < 0) screen = ClientToScreen(wxPoint(GetClientSize().GetWidth() / 2, GetClientSize().GetHeight() / 2));
+    Layer* layer = nullptr;
+    Widget* widget = mutableWidgetAt(ScreenToClient(screen), &layer);
+    if (layer == nullptr) {
+        event.Skip();
+        return;
+    }
+    // the click also selects what it hits
+    if (onWidgetClicked) onWidgetClicked(layer, widget);
+    onContextMenu(layer, widget, screen);
+}
+
+void LayerCanvas::onCaptureLost(wxMouseCaptureLostEvent&)
+{
+    dragging_ = false;
+    panning_ = false;
+    mouseCaptured_ = false;
+    dragLayer_ = nullptr;
+    dragWidget_ = nullptr;
 }
 
 void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction action)
@@ -279,17 +536,18 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
     const wxPoint px = event.GetPosition();
     int localX = 0;
     int localY = 0;
-    const Layer* layer = layerAt(px, localX, localY);
+    const Layer* layer = layerAt(px);
     const Layer* hitLayer = layer;
     const Widget* hit = nullptr;
     if (layer != nullptr) {
-        double x = 0;
-        double y = 0;
-        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), localX, localY, x, y);
+        double x = 0.0;
+        double y = 0.0;
+        const wxRect rect = layerRect(*layer);
+        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), px.x - rect.GetX(), px.y - rect.GetY(), x, y);
         hit = hitTest(*layer, x, y);
     }
     if (action == CdsRuntime::PointerAction::Down && onWidgetClicked) {
-        onWidgetClicked(*hitLayer, hit);
+        onWidgetClicked(hitLayer, hit);
     }
     if (runtime_ == nullptr || layer == nullptr) return;
     Layer* mutableLayer = def_.findLayer(layer->id);
@@ -297,6 +555,7 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
 
     if (action == CdsRuntime::PointerAction::Down) {
         mouseCaptured_ = true;
+        CaptureMouse();
         if (widget == nullptr || !isInteractiveWidget(*widget)) return;
         if (widget->type.starts_with("A661_EDIT_BOX_") || widget->type.starts_with("A661_COMBO_BOX")) {
             pressWidgetId_ = widget->id; // opened on release
@@ -307,6 +566,7 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
     } else if (action == CdsRuntime::PointerAction::Up) {
         const bool wasDragging = mouseCaptured_;
         mouseCaptured_ = false;
+        if (HasCapture()) ReleaseMouse();
         if (widget == nullptr) {
             pressWidgetId_ = 0;
             return;
@@ -320,9 +580,10 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
         if (!wasDragging || !isInteractiveWidget(*widget)) return;
         runtime_->handlePointer(*mutableLayer, *widget, CdsRuntime::PointerAction::Up, 0.0, 0.0);
     } else if (widget != nullptr && (widget->type == "A661_SLIDER" || widget->type == "A661_SCROLL_LIST")) {
-        double x = 0;
-        double y = 0;
-        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), localX, localY, x, y);
+        double x = 0.0;
+        double y = 0.0;
+        const wxRect rect = layerRect(*layer);
+        render::Renderer::pixelToLayer(*layer, viewportFor(*layer), px.x - rect.GetX(), px.y - rect.GetY(), x, y);
         runtime_->dragValue(*mutableLayer, *widget, x, y);
     }
     requestRefresh();
@@ -330,7 +591,7 @@ void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction a
 
 void LayerCanvas::editInline(Layer& layer, Widget& widget)
 {
-    const wxString title = widgetLabel(widget);
+    const wxString title = widgetName(widget);
     if (widget.type.starts_with("A661_COMBO_BOX")) {
         const std::vector<std::string> entries = stringArray(widget, "EntryList");
         if (entries.empty()) return;

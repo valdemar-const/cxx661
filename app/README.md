@@ -189,26 +189,40 @@ Craft Anything умеет автоматически собирать и про�
   векторные символы (все `A661_SYMBOL_DEFN_*`), картинки, графические примитивы (линия,
   полярная линия, прямоугольник, треугольник, дуга круга/эллипса, корона, полилиния),
   numeric readout.
-* Сервер: консоль «ARINC 661 Server» (Tools → Performance Options, Help → About, панель
-  соединения Disconnect/Connect + список UI, журнал с строками «SERVER: …») и отдельное
-  окно на каждый дисплей `server.windows` (10000 единиц = 378 px, чёрный фон).
-* Клиент «ARINC 661 Client»: панель «Connexion» (Load, Connect/Disconnect), вкладка «Tree»
-  (дерво слоёв/виджетов, дерево сообщений с Remove/Clear и Send), панель элемента
-  (тип и ID, список Messages/Requests, таблица «Property | Value», Add), журнал «CLIENT: …».
-* Редактор «ARINC 661 Editor» (800×700): File (New DF, Open DF, Open recent DFs, Save,
-  Save As → As XML, Save Snapshot, Exit), Editor (Snap To Grid), Runtime (Create Server,
-  Open Client), Help; панели File (New/Open/Save) и Editor (Grid, Zoom In/Out); вкладки DF
-  с выбором UI, дерево с контекстным меню (Create Layer / Create Before, After, Under /
-  Delete), таблица «Property | Value» (design-time параметры серым), графическая панель,
-  журнал и строка состояния; диалог «Choose Widget» с группами container, graphic,
-  interactive, map, misc.
+* Сервер «ARINC 661 Server»: панель инструментов (Start/Stop слушателя, адрес канала,
+  выбор Look & feel, снимок окна), каждый дисплей `server.windows` — причаливаемая панель
+  wxAUI (её можно отцепить на второй монитор), журнал сервера и строка состояния
+  (состояние соединения, число дисплеев и слоёв).
+* Клиент «ARINC 661 Client»: панель инструментов (Open DF, поле адреса CDS `udp://host:port`
+  с историей, Connect/Disconnect, Clear), панели «Layers & widgets» (дерево с фильтром),
+  элемент под тестом (заголовок, список сообщений/запросов с фильтром, содержание
+  «Property | Value», «Add to outbox»), «Outbox» (очередь сообщений, Send/Remove/Clear)
+  и «Communication log» (отправленное/принятое).
+* Редактор «ARINC 661 Editor»: меню File / Edit / View / Runtime / Help с иконками и
+  клавишами (Ctrl+N/O/W/S, Ctrl+Z/Y, Del, Ctrl+F, Ctrl+G, Ctrl+0/-/+, F5/F6), панель
+  инструментов, причаливаемые панели «Widgets» (дерево с колонками Widget/Type/ID и
+  фильтром), «Properties» (группы Identification / Layout / Appearance / Parameters,
+  подсказка по выбранному параметру) и «Output» (таблица уровня/времени/источника,
+  фильтр по уровню, сохранение в файл), вкладки DF с кнопкой закрытия, окно приветствия
+  с последними файлами, строка состояния (координаты курсора в единицах слоя, масштаб).
+  На канве: выбор и перетаскивание виджетов (с привязкой к сетке), правая кнопка —
+  контекстное меню создания/удаления там, где кликнули, Ctrl+колесо — масштаб вокруг
+  курсора, средняя кнопка — прокрутка, стрелки — сдвиг выделенного виджета; Undo/Redo.
+  Диалог «New widget» — таблица типов с поиском и фильтром по категории.
+* Раскладка панелей (wxAUI, живое изменение размеров, прозрачная подсказка при
+  перетаскивании) запоминается между запусками (`~/.config/j661.conf` на Linux, в реестре
+  на Windows); View → Reset layout сразу возвращает расположение по умолчанию. Каждая
+  панель, включая центральную (вкладки DF редактора, элемент клиента), имеет постоянное
+  имя: раскладка, сохранённая предыдущей версией, не прячет панель, которой в ней нет.
+  Самопроверка: `J661_SMOKE=layout j661-editor --screenshot x.png` пишет в Output
+  «layout restored: … =true» (сохранённая раскладка, запись без центральной панели, сброс).
 
 ## Отличия от оригинала и открытые вопросы
 
 * Внешний вид виджетов — нейтральный «кабинный» стиль; таблицы стилей Look and Feel
   оригинала (Swing CSS, synth2, JavaFX CSS) не интерпретируются (список UI читается и выбирается, вид не меняет).
-* Не перенесены: Java-плагины (Scenario, Scripting, Debug Tools), редактор Search / Set Background /
-  Convert / Undo-Redo / Align-Distribute / Settings, маски-клиппинги произвольной формы
+* Не перенесены: Java-плагины (Scenario, Scripting, Debug Tools), редактор Set Background /
+  Convert / Align-Distribute / Settings, маски-клиппинги произвольной формы
   (прямоугольные считаются), элементы карт (`A661_MAP*` рисуются как контейнеры), binary DF
   (читается и пишется XML), анимации Supplement 6.
 * Отрисовка — C++ (OpenGL), а не Swing/JavaFX; шрифты — системные через wxWidgets.

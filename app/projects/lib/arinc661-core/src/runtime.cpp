@@ -663,25 +663,34 @@ bool contains(const Widget& widget, double x, double y)
     return x >= left && y >= top && x < left + static_cast<double>(extent.w) && y < top + static_cast<double>(extent.h);
 }
 
-const Widget* hitTest(const Layer& layer, double x, double y)
+namespace {
+
+/// The deepest visible widget under the point (children win over their
+/// container: a button inside a panel is the one that was hit), `nullptr`
+/// when the subtree holds none.
+const Widget* deepestAt(const Widget& widget, double x, double y, bool requireEnabled)
 {
-    const Widget* best = nullptr;
-    for (const auto& widget : layer.widgets) {
-        widget.walk([&](const Widget& w) {
-            if (!w.effectivelyVisible() || !w.isEnabled()) return false;
-            if (contains(w, x, y)) {
-                best = &w;
-                return false;
-            }
-            return true;
-        });
+    if (!widget.effectivelyVisible() || (requireEnabled && !widget.isEnabled())) return nullptr;
+    for (auto it = widget.children.rbegin(); it != widget.children.rend(); ++it) {
+        if (const Widget* hit = deepestAt(*it, x, y, requireEnabled)) return hit;
     }
-    return best;
+    return contains(widget, x, y) ? &widget : nullptr;
 }
 
-Widget* hitTest(Layer& layer, double x, double y)
+} // namespace
+
+const Widget* hitTest(const Layer& layer, double x, double y, bool requireEnabled)
 {
-    return const_cast<Widget*>(hitTest(static_cast<const Layer&>(layer), x, y));
+    // the last widgets of the layer are drawn on top: they are hit first
+    for (auto it = layer.widgets.rbegin(); it != layer.widgets.rend(); ++it) {
+        if (const Widget* hit = deepestAt(*it, x, y, requireEnabled)) return hit;
+    }
+    return nullptr;
+}
+
+Widget* hitTest(Layer& layer, double x, double y, bool requireEnabled)
+{
+    return const_cast<Widget*>(hitTest(static_cast<const Layer&>(layer), x, y, requireEnabled));
 }
 
 void CdsRuntime::handlePointer(Layer& layer, Widget& widget, PointerAction action, double x, double y)

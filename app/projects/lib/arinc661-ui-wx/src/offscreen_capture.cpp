@@ -5,6 +5,8 @@
 // canvas (see LayerCanvas::captureImage) and pasted over the picture.
 #include "arinc661/wx/app_support.h"
 
+#include <cstdio>
+
 #include <wx/dcmemory.h>
 #include <wx/image.h>
 
@@ -100,6 +102,68 @@ wxImage renderWindowOffScreen(wxWindow* window)
     wxUnusedVar(window);
     return {};
 #endif
+}
+
+#if defined(__WXGTK__)
+/// One line of the widget tree dump: state, allocation and window of a widget.
+void dumpGtkWidget(GtkWidget* widget, int depth, std::string& out)
+{
+    GtkAllocation a;
+    gtk_widget_get_allocation(widget, &a);
+    char line[512];
+    std::snprintf(line, sizeof(line), "%*s%s vis=%d map=%d nowin=%d alloc=%d,%d %dx%d", depth * 2, "",
+                  G_OBJECT_TYPE_NAME(widget), gtk_widget_get_visible(widget) ? 1 : 0, gtk_widget_get_mapped(widget) ? 1 : 0,
+                  gtk_widget_get_has_window(widget) ? 0 : 1, a.x, a.y, a.width, a.height);
+    out += line;
+    if (GdkWindow* gdk = gtk_widget_get_window(widget); gdk != nullptr && gtk_widget_get_has_window(widget)) {
+        int x = 0;
+        int y = 0;
+        int w = 0;
+        int h = 0;
+        gdk_window_get_position(gdk, &x, &y);
+        w = gdk_window_get_width(gdk);
+        h = gdk_window_get_height(gdk);
+        std::snprintf(line, sizeof(line), " win=%p viewable=%d pos=%d,%d %dx%d", static_cast<void*>(gdk),
+                      gdk_window_is_viewable(gdk) ? 1 : 0, x, y, w, h);
+        out += line;
+    }
+    out += '\n';
+    if (GTK_IS_CONTAINER(widget)) {
+        GList* children = gtk_container_get_children(GTK_CONTAINER(widget));
+        for (GList* it = children; it != nullptr; it = it->next) dumpGtkWidget(GTK_WIDGET(it->data), depth + 1, out);
+        g_list_free(children);
+    }
+}
+
+/// wx side of the dump: class, shown flags and rectangle of every window.
+void dumpWxWindow(wxWindow* window, int depth, std::string& out)
+{
+    GtkWidget* widget = static_cast<GtkWidget*>(window->GetHandle());
+    const wxRect r = window->GetRect();
+    const wxSize best = window->GetBestSize();
+    char line[512];
+    std::snprintf(line, sizeof(line), "%*s%s gtk=%s vis=%d map=%d shown=%d onscreen=%d rect=%d,%d %dx%d best=%dx%d\n", depth * 2, "",
+                  window->GetClassInfo()->GetClassName(), widget != nullptr ? G_OBJECT_TYPE_NAME(widget) : "-",
+                  widget != nullptr && gtk_widget_get_visible(widget) ? 1 : 0, widget != nullptr && gtk_widget_get_mapped(widget) ? 1 : 0,
+                  window->IsShown() ? 1 : 0, window->IsShownOnScreen() ? 1 : 0, r.x, r.y, r.width, r.height, best.x, best.y);
+    out += line;
+    for (wxWindow* child : window->GetChildren()) dumpWxWindow(child, depth + 1, out);
+}
+#endif
+
+std::string dumpWidgetTree(wxWindow* window)
+{
+    std::string out;
+#if defined(__WXGTK__)
+    if (GtkWidget* widget = static_cast<GtkWidget*>(window->GetHandle()); widget != nullptr) {
+        dumpGtkWidget(widget, 0, out);
+    }
+    out += "--- wx windows ---\n";
+    dumpWxWindow(window, 0, out);
+#else
+    wxUnusedVar(window);
+#endif
+    return out;
 }
 
 } // namespace arinc661::wxui

@@ -1,51 +1,75 @@
 #include "arinc661/wx/panels.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include <wx/button.h>
-#include <wx/listbox.h>
+#include <wx/choice.h>
+#include <wx/filedlg.h>
+#include <wx/image.h>
+#include <wx/imaglist.h>
+#include <wx/listctrl.h>
 #include <wx/log.h>
 #include <wx/sizer.h>
-#include <wx/statbox.h>
+#include <wx/statbmp.h>
 #include <wx/stattext.h>
-#include <wx/scrolwin.h>
+#include <wx/srchctrl.h>
+#include <wx/textfile.h>
+#include <wx/toolbar.h>
+#include <wx/txtstrm.h>
+#include <wx/wfstream.h>
 
-#include <spdlog/pattern_formatter.h>
 #include <spdlog/sinks/dist_sink.h>
 #include <spdlog/sinks/stdout_sinks.h>
-
-#include <cstdlib>
 
 #include "arinc661/core/logging.h"
 #include "arinc661/core/protocol.h"
 #include "arinc661/core/runtime.h"
+#include "arinc661/wx/app_support.h"
+#include "arinc661/wx/icons.h"
+#include "arinc661/wx/theme.h"
 
 namespace arinc661::wxui {
 
-wxDEFINE_EVENT(EVT_LOG_LINE, wxThreadEvent);
+// A record of a toolkit logger, handed over to the GUI thread.
+wxDECLARE_EVENT(EVT_LOG_LINE, wxEvent);
 
 namespace {
+
+/// One record of a toolkit logger, handed over to the GUI thread.
+class LogLineEvent final : public wxEvent {
+public:
+    LogLineEvent(LogLevel level, std::string source, std::string text)
+        : wxEvent(0, EVT_LOG_LINE), level(level), source(std::move(source)), text(std::move(text))
+    {
+    }
+    wxEvent* Clone() const override { return new LogLineEvent(*this); }
+    LogLevel level;
+    std::string source;
+    std::string text;
+};
+
+LogLevel toLogLevel(spdlog::level::level_enum level)
+{
+    if (level >= spdlog::level::err) return LogLevel::Error;
+    if (level >= spdlog::level::warn) return LogLevel::Warning;
+    if (level >= spdlog::level::info) return LogLevel::Info;
+    return LogLevel::Debug;
+}
 
 /// spdlog sink feeding a LogPanel from any thread.
 class LogPanelSink final : public spdlog::sinks::base_sink<std::mutex> {
 public:
-    explicit LogPanelSink(LogPanel* panel) : panel_(panel)
-    {
-        formatter_ = std::make_unique<spdlog::pattern_formatter>("[%H:%M:%S.%e] [%L] %v");
-    }
+    explicit LogPanelSink(LogPanel* panel) : panel_(panel) {}
 
 protected:
     void sink_it_(const spdlog::details::log_msg& msg) override
     {
-        // like the logger area of the reference toolkit, the panel stays silent
-        // until something happens: warnings and errors only (info goes to stderr
-        // with J661_LOG_STDERR=1)
-        if (msg.level < spdlog::level::warn) return;
-        spdlog::memory_buf_t formatted;
-        formatter_->format(msg, formatted);
-        auto* event = new wxThreadEvent(EVT_LOG_LINE);
-        event->SetString(wxString::FromUTF8(formatted.data(), formatted.size()));
-        event->SetInt(1);
+        const std::string name(msg.logger_name.data(), msg.logger_name.size());
+        // the names of the toolkit loggers are "j661.server" ...: the suffix is enough
+        const std::size_t dot = name.rfind('.');
+        auto* event = new LogLineEvent(toLogLevel(msg.level), dot == std::string::npos ? name : name.substr(dot + 1),
+                                       std::string(msg.payload.data(), msg.payload.size()));
         wxQueueEvent(panel_, event);
     }
     void flush_() override {}
@@ -54,111 +78,115 @@ private:
     LogPanel* panel_;
 };
 
-class NodeData final : public wxTreeItemData {
+/// Node of the widget tree.
+class NodeData final : public wxClientData {
 public:
     NodeData(Layer* l, Widget* w) : layer(l), widget(w) {}
     Layer* layer;
     Widget* widget;
 };
 
-/// Index of a message in the message tree.
-class MessageData final : public wxTreeItemData {
-public:
-    explicit MessageData(std::size_t i) : index(i) {}
-    std::size_t index;
+/// Columns of the output table.
+enum { COL_LEVEL = 0, COL_TIME, COL_SOURCE, COL_TEXT };
+
+constexpr const char* kLevelNames[] = {"DEBUG", "INFO", "WARN", "ERROR"};
+
+/// Images of the widget tree, in the order of the image list.
+enum TreeImage { IMG_LAYER = 0, IMG_CONTAINER, IMG_INTERACTIVE, IMG_GRAPHIC, IMG_MAP, IMG_WIDGET, IMG_DOCUMENT };
+
+int treeImage(std::string_view type)
+{
+    const catalog::WidgetDef* def = WidgetCatalog::forSupplement(8).find(type);
+    if (def == nullptr) return IMG_WIDGET;
+    switch (def->category) {
+    case catalog::WidgetCategory::Container: return IMG_CONTAINER;
+    case catalog::WidgetCategory::Graphic: return IMG_GRAPHIC;
+    case catalog::WidgetCategory::Interactive: return IMG_INTERACTIVE;
+    case catalog::WidgetCategory::Map: return IMG_MAP;
+    default: return IMG_WIDGET;
+    }
+}
+
+enum {
+    ID_LOG_LEVEL = wxID_HIGHEST + 1,
+    ID_LOG_AUTOSCROLL,
+    ID_LOG_CLEAR,
+    ID_LOG_SAVE,
+    ID_OUT_REMOVE,
+    ID_OUT_CLEAR,
+    ID_OUT_SEND,
+    ID_CHOOSER_CATEGORY,
 };
 
-/// Property grid row of a parameter, by its wire type.
-wxPGProperty* makeProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name)
+/// The virtual table of the output panel.
+class LogList final : public wxListView {
+public:
+    LogList(wxWindow* parent, const LogPanel* owner) : wxListView(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                                                wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_VIRTUAL),
+                                                       owner_(owner)
+    {
+    }
+
+    wxString OnGetItemText(long item, long column) const override
+    {
+        const LogEntry& entry = owner_->entryAt(static_cast<std::size_t>(item));
+        switch (column) {
+        case COL_LEVEL: return kLevelNames[static_cast<int>(entry.level)];
+        case COL_TIME: return entry.time;
+        case COL_SOURCE: return entry.source;
+        default: return entry.text;
+        }
+    }
+
+    wxItemAttr* OnGetItemAttr(long item) const override
+    {
+        const LogEntry& entry = owner_->entryAt(static_cast<std::size_t>(item));
+        switch (entry.level) {
+        case LogLevel::Error:
+            if (!error_) error_ = attribute(theme::error());
+            return error_.get();
+        case LogLevel::Warning:
+            if (!warning_) warning_ = attribute(theme::warning());
+            return warning_.get();
+        case LogLevel::Debug:
+            if (!debug_) debug_ = attribute(theme::muted());
+            return debug_.get();
+        default: return nullptr;
+        }
+    }
+
+    int OnGetItemImage(long item) const override
+    {
+        return static_cast<int>(owner_->entryAt(static_cast<std::size_t>(item)).level);
+    }
+
+private:
+    static std::unique_ptr<wxItemAttr> attribute(const wxColour& colour)
+    {
+        auto attr = std::make_unique<wxItemAttr>();
+        attr->SetTextColour(colour);
+        return attr;
+    }
+    const LogPanel* owner_;
+    mutable std::unique_ptr<wxItemAttr> error_;
+    mutable std::unique_ptr<wxItemAttr> warning_;
+    mutable std::unique_ptr<wxItemAttr> debug_;
+};
+
+/// Image list of the levels (Debug, Info, Warning, Error) for the table.
+wxImageList* levelImages(wxWindow* window)
 {
-    if (def.enumeratorCount > 0 && def.type != catalog::WireType::Bool) {
-        wxPGChoices choices;
-        long selected = 0;
-        const auto value = static_cast<long>(parseInteger(raw).value_or(enumeratorValue(def, raw).value_or(0)));
-        for (std::size_t i = 0; i < def.enumeratorCount; ++i) {
-            choices.Add(wxString::FromUTF8(def.enumerators[i].name));
-            if (static_cast<long>(def.enumerators[i].value) == value) selected = static_cast<long>(i);
-        }
-        return new wxEnumProperty(name, name, choices, selected);
+    const int size = window->FromDIP(16);
+    auto* images = new wxImageList(size, size);
+    for (const wxBitmapBundle& icon : {icons::debug(), icons::info(), icons::warning(), icons::error()}) {
+        images->Add(icon.GetBitmapFor(window));
     }
-    switch (def.type) {
-    case catalog::WireType::Bool: {
-        auto* prop = new wxBoolProperty(name, name, parseBool(raw).value_or(false));
-        prop->SetAttribute(wxPG_BOOL_USE_CHECKBOX, true);
-        return prop;
-    }
-    case catalog::WireType::Float:
-    case catalog::WireType::Fr180:
-    case catalog::WireType::Fr32768:
-    case catalog::WireType::Fr1:
-        return new wxFloatProperty(name, name, parseReal(raw).value_or(0.0));
-    case catalog::WireType::String:
-    case catalog::WireType::Bcd:
-    case catalog::WireType::Void:
-        return new wxStringProperty(name, name, wxString::FromUTF8(raw));
-    case catalog::WireType::StringArray:
-    case catalog::WireType::BoolArray:
-    case catalog::WireType::UShortArray:
-    case catalog::WireType::LongArray:
-    case catalog::WireType::LongLongArray:
-    case catalog::WireType::FloatArray:
-    case catalog::WireType::Buffer:
-    case catalog::WireType::BufferStruct:
-    case catalog::WireType::Struct:
-        return new wxLongStringProperty(name, name, wxString::FromUTF8(raw));
-    case catalog::WireType::UChar:
-    case catalog::WireType::Char:
-    case catalog::WireType::Short:
-    case catalog::WireType::UShort:
-    case catalog::WireType::Long:
-    case catalog::WireType::ULong:
-    case catalog::WireType::LongLong:
-    default: {
-        auto* prop = new wxIntProperty(name, name, static_cast<long>(parseInteger(raw).value_or(0)));
-        if (isIntegerType(def.type) && def.type != catalog::WireType::Char && def.type != catalog::WireType::Short &&
-            def.type != catalog::WireType::Long && def.type != catalog::WireType::LongLong) {
-            prop->SetAttribute(wxPG_ATTR_MIN, 0);
-        }
-        return prop;
-    }
-    }
+    return images;
 }
 
-/// Text of the value of a property grid row (the Definition File form).
-std::string propertyText(const wxPGProperty* prop)
+wxString timeStamp()
 {
-    if (prop == nullptr) return {};
-    const wxVariant value = prop->GetValue();
-    if (value.IsType("string")) return value.GetString().ToStdString();
-    if (value.IsType("bool")) return value.GetBool() ? "A661_TRUE" : "A661_FALSE";
-    if (value.IsType("double")) {
-        std::string text = std::to_string(value.GetDouble());
-        if (text.find('.') != std::string::npos) {
-            while (!text.empty() && text.back() == '0') text.pop_back();
-            if (!text.empty() && text.back() == '.') text.pop_back();
-        }
-        return text;
-    }
-    if (value.IsType("long")) {
-        if (prop->GetChoices().GetCount() > 0) {
-            const int index = static_cast<int>(value.GetLong());
-            if (index >= 0 && index < static_cast<int>(prop->GetChoices().GetCount())) {
-                return prop->GetChoices().GetLabel(index).ToStdString();
-            }
-        }
-        return std::to_string(value.GetLong());
-    }
-    return value.MakeString().ToStdString();
-}
-
-/// Column titles of a two-column table ("Property" / "Value").
-wxStaticText* tableHeader(wxWindow* parent)
-{
-    auto* header = new wxStaticText(parent, wxID_ANY, "Property                         Value");
-    wxFont font = header->GetFont();
-    font.MakeBold();
-    header->SetFont(font);
-    return header;
+    return wxDateTime::UNow().Format("%H:%M:%S.%l");
 }
 
 /// Default value of a part of a message: zero, empty text or empty array.
@@ -243,38 +271,124 @@ PropValue parsePart(const catalog::ParamDef* param, catalog::WireType type, cons
     }
 }
 
-/// Categories of the widget chooser, in the order of the reference editor.
+/// Where a parameter is shown in the property grid.
+enum class Group { Layout, Appearance, Parameter };
+
+Group groupOf(const catalog::ParamDef& def)
+{
+    const std::string_view n = def.name;
+    if (n.starts_with("Pos") || n.starts_with("Size") || n.starts_with("LongSize") || n.starts_with("Anchor") ||
+        n.starts_with("Angle") || n.starts_with("Rotation") || n.starts_with("Radius") || n.starts_with("Thickness") ||
+        n.starts_with("Scale")) {
+        return Group::Layout;
+    }
+    switch (def.api) {
+    case catalog::ApiType::Color:
+    case catalog::ApiType::Font:
+    case catalog::ApiType::Picture:
+    case catalog::ApiType::Symbol:
+    case catalog::ApiType::Clip:
+    case catalog::ApiType::Blink:
+    case catalog::ApiType::LineStyle:
+    case catalog::ApiType::StyleSet:
+        return Group::Appearance;
+    default: break;
+    }
+    if (n.starts_with("Color") || n.starts_with("Font") || n.starts_with("Fill") || n.starts_with("Line") ||
+        n.starts_with("Frame") || n.starts_with("Transp") || n.starts_with("Blink") || n == "Visible" ||
+        n == "Enable" || n.starts_with("StyleSet") || n.starts_with("Mask") || n.starts_with("Picture") ||
+        n.starts_with("Symbol")) {
+        return Group::Appearance;
+    }
+    return Group::Parameter;
+}
+
+/// Help text of a parameter row: its ARINC name, type and whether a UA may set it at run time.
+wxString helpOf(const catalog::ParamDef& def)
+{
+    wxString help = wxString::FromUTF8(def.arincId) + "   " + wxString::FromUTF8(displayType(def));
+    if (def.runtime) help += "   may be set at run time (A661_CMD_SET_PARAMETER)";
+    else help += "   design-time parameter of the Definition File";
+    return help;
+}
+
+/// Categories of the widget chooser, in the order of the catalogue.
 constexpr catalog::WidgetCategory kCategories[] = {catalog::WidgetCategory::Container, catalog::WidgetCategory::Graphic,
-                                                   catalog::WidgetCategory::Interactive, catalog::WidgetCategory::Map,
-                                                   catalog::WidgetCategory::Misc};
+                                                    catalog::WidgetCategory::Interactive, catalog::WidgetCategory::Map,
+                                                    catalog::WidgetCategory::Misc};
 
 const char* categoryName(catalog::WidgetCategory category)
 {
     switch (category) {
-    case catalog::WidgetCategory::Container: return "container";
-    case catalog::WidgetCategory::Graphic: return "graphic";
-    case catalog::WidgetCategory::Interactive: return "interactive";
-    case catalog::WidgetCategory::Map: return "map";
-    case catalog::WidgetCategory::Misc: return "misc";
+    case catalog::WidgetCategory::Container: return "Container";
+    case catalog::WidgetCategory::Graphic: return "Graphic";
+    case catalog::WidgetCategory::Interactive: return "Interactive";
+    case catalog::WidgetCategory::Map: return "Map";
+    case catalog::WidgetCategory::Misc: return "Misc";
     }
-    return "misc";
+    return "Misc";
+}
+
+wxString hexId(std::uint16_t id)
+{
+    return wxString::Format("0x%04X", static_cast<unsigned>(id));
 }
 
 } // namespace
+
+wxDEFINE_EVENT(EVT_LOG_LINE, wxEvent);
 
 // ---------------------------------------------------------------------------
 // LogPanel
 // ---------------------------------------------------------------------------
 
-LogPanel::LogPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY), text_(nullptr)
+LogPanel::LogPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    text_ = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-                           wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH | wxTE_DONTWRAP | wxBORDER_SUNKEN);
-    text_->SetFont(wxFont(9, wxFONTFAMILY_TELETYPE, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL));
-    sizer->Add(text_, 1, wxEXPAND);
+    bar_ = new wxAuiToolBar(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_PLAIN_BACKGROUND);
+    bar_->SetToolBitmapSize(FromDIP(wxSize(18, 18)));
+    auto* label = new wxStaticText(bar_, wxID_ANY, "Show:");
+    label->SetForegroundColour(theme::muted());
+    bar_->AddControl(label, "Minimum level");
+    levelChoice_ = new wxChoice(bar_, ID_LOG_LEVEL);
+    for (const char* text : {"Errors only", "Warnings", "Information", "Everything"}) levelChoice_->Append(text);
+    levelChoice_->SetSelection(2);
+    levelChoice_->SetMinSize(FromDIP(wxSize(118, -1)));
+    levelChoice_->SetToolTip("Lines below this level are hidden (they are still saved to file)");
+    bar_->AddControl(levelChoice_, "Minimum level");
+    bar_->AddSeparator();
+    bar_->AddTool(ID_LOG_AUTOSCROLL, "Follow", icons::visible(), wxEmptyString, wxITEM_CHECK);
+    bar_->ToggleTool(ID_LOG_AUTOSCROLL, true);
+    bar_->AddStretchSpacer();
+    bar_->AddTool(ID_LOG_CLEAR, "Clear", icons::erase(), "Remove every line");
+    bar_->AddTool(ID_LOG_SAVE, "Save...", icons::saveFile(), "Save the lines to a text file");
+    bar_->Realize();
+    sizer->Add(bar_, 0, wxEXPAND);
+    list_ = new LogList(this, this);
+    list_->SetImageList(levelImages(this), wxIMAGE_LIST_SMALL);
+    list_->SetFont(theme::monospace());
+    list_->AppendColumn("Level", wxLIST_FORMAT_LEFT, FromDIP(74));
+    list_->AppendColumn("Time", wxLIST_FORMAT_LEFT, FromDIP(124));
+    list_->AppendColumn("Source", wxLIST_FORMAT_LEFT, FromDIP(86));
+    list_->AppendColumn("Message", wxLIST_FORMAT_LEFT, 400);
+    sizer->Add(list_, 1, wxEXPAND);
     SetSizer(sizer);
-    Bind(EVT_LOG_LINE, [this](wxThreadEvent& e) { appendLine(e.GetString(), e.GetInt() != 0); });
+    Bind(EVT_LOG_LINE, [this](wxEvent& e) {
+        const auto& line = static_cast<LogLineEvent&>(e);
+        appendEntry(line.level, line.source, line.text);
+    });
+    levelChoice_->Bind(wxEVT_CHOICE, &LogPanel::onLevelFilter, this);
+    bar_->Bind(wxEVT_TOOL, &LogPanel::onAutoScroll, this, ID_LOG_AUTOSCROLL);
+    bar_->Bind(wxEVT_TOOL, [this](wxCommandEvent&) { clear(); }, ID_LOG_CLEAR);
+    bar_->Bind(wxEVT_TOOL, &LogPanel::onSave, this, ID_LOG_SAVE);
+    Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
+        e.Skip();
+        // the message column takes the remaining width
+        int used = 0;
+        for (int col = 0; col < COL_TEXT; ++col) used += list_->GetColumnWidth(col);
+        const int rest = list_->GetClientSize().GetWidth() - used - FromDIP(4);
+        if (rest > FromDIP(100)) list_->SetColumnWidth(COL_TEXT, rest);
+    });
 }
 
 void LogPanel::attachLogging(spdlog::level::level_enum level)
@@ -290,56 +404,166 @@ void LogPanel::attachLogging(spdlog::level::level_enum level)
     log::configure(std::make_shared<LogPanelSink>(this), level);
 }
 
-void LogPanel::appendLine(const wxString& line)
-{
-    appendLine(line.ToStdString(), false);
-}
-
 void LogPanel::appendLine(const std::string& line, bool error)
 {
+    appendEntry(error ? LogLevel::Error : LogLevel::Info, "program", line);
+}
+
+void LogPanel::appendEntry(LogLevel level, std::string_view source, std::string_view text)
+{
     const std::size_t limit = static_cast<std::size_t>(maximumLines_ > 0 ? maximumLines_ : 5000);
-    if (lines_ >= limit) {
-        text_->Clear();
-        lines_ = 0;
+    if (entries_.size() >= limit) {
+        // drop the oldest tenth at once (keeping the table contiguous)
+        const std::size_t drop = std::max<std::size_t>(limit / 10, 1);
+        entries_.erase(entries_.begin(), entries_.begin() + static_cast<std::ptrdiff_t>(drop));
+        errors_ = warnings_ = 0;
+        for (const LogEntry& entry : entries_) {
+            if (entry.level == LogLevel::Error) ++errors_;
+            if (entry.level == LogLevel::Warning) ++warnings_;
+        }
+        rebuildView();
     }
-    if (error) {
-        text_->SetDefaultStyle(wxTextAttr(*wxRED));
-        text_->AppendText(wxString::FromUTF8(line) + "\n");
-        text_->SetDefaultStyle(wxTextAttr(*wxBLACK));
-    } else {
-        text_->AppendText(wxString::FromUTF8(line) + "\n");
+    LogEntry entry;
+    entry.level = level;
+    entry.time = timeStamp();
+    entry.source = wxString::FromUTF8(source.data(), source.size());
+    entry.text = wxString::FromUTF8(text.data(), text.size());
+    entries_.push_back(std::move(entry));
+    if (level == LogLevel::Error) ++errors_;
+    if (level == LogLevel::Warning) ++warnings_;
+    if (level >= filter_) {
+        visible_.push_back(entries_.size() - 1);
+        list_->SetItemCount(static_cast<long>(visible_.size()));
+        if (autoScroll_) list_->EnsureVisible(static_cast<long>(visible_.size()) - 1);
     }
-    ++lines_;
+    if (onAppend) onAppend(level);
 }
 
 void LogPanel::clear()
 {
-    text_->Clear();
-    lines_ = 0;
+    entries_.clear();
+    visible_.clear();
+    errors_ = warnings_ = 0;
+    list_->SetItemCount(0);
 }
 
 void LogPanel::saveToFile(const std::filesystem::path& file)
 {
-    text_->SaveFile(wxString::FromUTF8(file.string()));
+    wxFileOutputStream stream(wxString::FromUTF8(file.string()));
+    if (!stream.IsOk()) return;
+    wxTextOutputStream out(stream);
+    for (const LogEntry& entry : entries_) {
+        out << entry.time << " [" << kLevelNames[static_cast<int>(entry.level)] << "] " << entry.source << ": "
+            << entry.text << "\n";
+    }
+}
+
+void LogPanel::setLevelFilter(LogLevel level)
+{
+    filter_ = level;
+    const int index = 3 - static_cast<int>(level);
+    if (levelChoice_->GetSelection() != index) levelChoice_->SetSelection(index);
+    rebuildView();
+}
+
+void LogPanel::rebuildView()
+{
+    visible_.clear();
+    for (std::size_t i = 0; i < entries_.size(); ++i) {
+        if (entries_[i].level >= filter_) visible_.push_back(i);
+    }
+    list_->SetItemCount(static_cast<long>(visible_.size()));
+    if (autoScroll_ && !visible_.empty()) list_->EnsureVisible(static_cast<long>(visible_.size()) - 1);
+}
+
+void LogPanel::onLevelFilter(wxCommandEvent&)
+{
+    setLevelFilter(static_cast<LogLevel>(3 - levelChoice_->GetSelection()));
+}
+
+void LogPanel::onAutoScroll(wxCommandEvent&)
+{
+    autoScroll_ = bar_->GetToolToggled(ID_LOG_AUTOSCROLL);
+}
+
+void LogPanel::onSave(wxCommandEvent&)
+{
+    wxFileDialog dialog(this, "Save the output", "", "j661-output.txt", "Text file (*.txt)|*.txt|All files (*.*)|*.*",
+                        wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dialog.ShowModal() != wxID_OK) return;
+    saveToFile(dialog.GetPath().ToStdString());
 }
 
 // ---------------------------------------------------------------------------
-// labels
+// labels, icons, header line
 // ---------------------------------------------------------------------------
 
-wxString widgetLabel(const Widget& widget)
+wxString widgetName(const Widget& widget)
 {
-    if (widget.name.empty()) return wxString::FromUTF8(widget.type);
-    return wxString::FromUTF8(widget.name) + "  [" + wxString::FromUTF8(widget.type) + "]";
+    return wxString::FromUTF8(widget.name.empty() ? widget.type : widget.name);
 }
 
-wxString layerLabel(const Layer& layer)
+wxString layerName(const Layer& layer)
 {
-    wxString label = layer.name.empty() ? wxString::Format("Layer %u", static_cast<unsigned>(layer.id))
-                                        : wxString::FromUTF8(layer.name);
-    label << wxString::Format("  (%u)", static_cast<unsigned>(layer.id));
-    if (!layer.visible) label << "  hidden";
-    return label;
+    return layer.name.empty() ? wxString::Format("Layer %u", static_cast<unsigned>(layer.id))
+                              : wxString::FromUTF8(layer.name);
+}
+
+wxString widgetTypeName(std::string_view arincId)
+{
+    return wxString::FromUTF8(arincId.starts_with("A661_") ? arincId.substr(5) : arincId);
+}
+
+wxBitmapBundle widgetIcon(std::string_view arincType)
+{
+    const catalog::WidgetDef* def = WidgetCatalog::forSupplement(8).find(arincType);
+    if (def == nullptr) return icons::widgets();
+    switch (def->category) {
+    case catalog::WidgetCategory::Container: return icons::container();
+    case catalog::WidgetCategory::Graphic: return icons::graphic();
+    case catalog::WidgetCategory::Interactive: return icons::interactive();
+    case catalog::WidgetCategory::Map: return icons::map();
+    default: return icons::widgets();
+    }
+}
+
+HeaderLine::HeaderLine(wxWindow* parent) : wxPanel(parent, wxID_ANY)
+{
+    auto* row = new wxBoxSizer(wxHORIZONTAL);
+    icon_ = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
+    title_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    wxFont font = title_->GetFont();
+    font.MakeBold();
+    title_->SetFont(font);
+    subtitle_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    subtitle_->SetFont(theme::smallFont());
+    subtitle_->SetForegroundColour(theme::muted());
+    auto* column = new wxBoxSizer(wxVERTICAL);
+    column->Add(title_, 0, wxALIGN_CENTER_VERTICAL);
+    column->Add(subtitle_, 0, wxALIGN_CENTER_VERTICAL);
+    row->Add(icon_, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, 8);
+    row->Add(column, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, 6);
+    SetSizer(row);
+}
+
+void HeaderLine::set(const wxBitmapBundle& icon, const wxString& title, const wxString& subtitle)
+{
+    icon_->SetBitmap(icon);
+    title_->SetLabel(title);
+    subtitle_->SetLabel(subtitle);
+    InvalidateBestSize();
+    Layout();
+    if (GetParent() != nullptr) GetParent()->Layout();
+}
+
+void HeaderLine::clear()
+{
+    icon_->SetBitmap(wxNullBitmap);
+    title_->SetLabel(wxEmptyString);
+    subtitle_->SetLabel(wxEmptyString);
+    InvalidateBestSize();
+    Layout();
+    if (GetParent() != nullptr) GetParent()->Layout();
 }
 
 // ---------------------------------------------------------------------------
@@ -350,96 +574,157 @@ WidgetTreePanel::WidgetTreePanel(wxWindow* parent, const wxString& rootLabel)
     : wxPanel(parent, wxID_ANY), rootLabel_(rootLabel.IsEmpty() ? wxString("Layers") : rootLabel)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    tree_ = new wxTreeCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                           wxTR_DEFAULT_STYLE | wxTR_FULL_ROW_HIGHLIGHT | wxTR_HAS_BUTTONS | wxBORDER_SUNKEN);
-    sizer->Add(tree_, 1, wxEXPAND);
+    filter_ = new wxSearchCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+    filter_->SetDescriptiveText("Filter widgets   Ctrl+F");
+    filter_->ShowSearchButton(true);
+    filter_->ShowCancelButton(true);
+    sizer->Add(filter_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    tree_ = new wxTreeListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTL_DEFAULT_STYLE);
+    tree_->AppendColumn("Widget", FromDIP(180), wxALIGN_LEFT, wxCOL_RESIZABLE);
+    tree_->AppendColumn("Type", FromDIP(172), wxALIGN_LEFT, wxCOL_RESIZABLE);
+    tree_->AppendColumn("ID", FromDIP(64), wxALIGN_RIGHT, wxCOL_RESIZABLE);
+    const wxWithImages::Images images = {icons::layers(),  icons::container(), icons::interactive(),
+                                         icons::graphic(), icons::map(),        icons::widgets(),
+                                         icons::document()};
+    tree_->SetImages(images);
+    sizer->Add(tree_, 1, wxEXPAND | wxALL, 4);
     SetSizer(sizer);
-    tree_->Bind(wxEVT_TREE_SEL_CHANGED, &WidgetTreePanel::onTreeSelect, this);
-    tree_->Bind(wxEVT_TREE_ITEM_MENU, [this](wxTreeEvent& e) {
-        const wxTreeItemId item = e.GetItem();
-        if (!item.IsOk()) return;
-        if (item == tree_->GetRootItem()) {
-            if (onRootContextMenu) onRootContextMenu(e.GetPoint());
-            return;
-        }
-        const NodeData* data = dynamic_cast<NodeData*>(tree_->GetItemData(item));
-        if (data == nullptr) return;
-        if (onContextMenu) onContextMenu(data->layer, data->widget, e.GetPoint());
-    });
+    tree_->Bind(wxEVT_TREELIST_SELECTION_CHANGED, &WidgetTreePanel::onSelection, this);
+    tree_->Bind(wxEVT_TREELIST_ITEM_CONTEXT_MENU, &WidgetTreePanel::onContextMenuEvent, this);
+    tree_->Bind(wxEVT_TREELIST_ITEM_ACTIVATED, &WidgetTreePanel::onActivated, this);
+    filter_->Bind(wxEVT_TEXT, &WidgetTreePanel::onFilter, this);
+    filter_->Bind(wxEVT_SEARCHCTRL_CANCEL_BTN, [this](wxCommandEvent&) { filter_->SetValue(wxEmptyString); });
 }
+
+WidgetTreePanel::~WidgetTreePanel() = default;
 
 void WidgetTreePanel::setRootLabel(const wxString& label)
 {
     if (!label.IsEmpty()) rootLabel_ = label;
-    if (tree_->GetCount() == 0 || !tree_->GetRootItem().IsOk()) {
-        tree_->AddRoot(rootLabel_);
-        return;
+}
+
+void WidgetTreePanel::focusFilter()
+{
+    filter_->SetFocus();
+    filter_->SelectAll();
+}
+
+bool WidgetTreePanel::itemMatches(const Widget& widget, const wxString& needle) const
+{
+    if (needle.IsEmpty()) return true;
+    const wxString name = widgetName(widget);
+    return name.Upper().Contains(needle) || wxString::FromUTF8(widget.type).Upper().Contains(needle);
+}
+
+wxTreeListItem WidgetTreePanel::appendWidgets(wxTreeListItem parent, Layer& layer, const Widget& widget)
+{
+    const wxTreeListItem node = tree_->AppendItem(parent, widgetName(widget), treeImage(widget.type));
+    tree_->SetItemText(node, 1, wxString::FromUTF8(widget.type));
+    tree_->SetItemText(node, 2, wxString::Format("%u", static_cast<unsigned>(widget.id)));
+    tree_->SetItemData(node, new NodeData(&layer, const_cast<Widget*>(&widget)));
+    // containers are expanded unless the tree is big
+    for (const auto& child : widget.children) {
+        if (!itemMatches(child, needle_) && child.children.empty()) continue;
+        appendWidgets(node, layer, child);
     }
-    tree_->SetItemText(tree_->GetRootItem(), rootLabel_);
+    if (!needle_.IsEmpty() || widget.children.size() <= 40) tree_->Expand(node);
+    return node;
 }
 
 void WidgetTreePanel::setDefinition(CdsDefinition* def)
 {
     def_ = def;
     tree_->DeleteAllItems();
+    notify(nullptr, nullptr);
     if (def_ == nullptr) return;
-    const wxTreeItemId root = tree_->AddRoot(rootLabel_);
+    const wxTreeListItem root = tree_->GetRootItem();
+    // several Definition Files: one node per file (the client), else the layers at the top (the editor)
+    std::vector<std::pair<wxString, std::vector<Layer*>>> files;
     for (auto& layer : def_->layers) {
         if (layerFilter_ && !layerFilter_(layer)) continue;
-        const wxTreeItemId layerNode = tree_->AppendItem(root, layerLabel(layer), -1, -1, new NodeData(&layer, nullptr));
-        for (const auto& widget : layer.widgets) {
-            appendWidgets(layerNode, layer, widget);
+        const wxString file = wxString::FromUTF8(layer.dfName.empty() ? layer.file.stem().string() : layer.dfName);
+        auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.first == file; });
+        if (it == files.end()) it = files.emplace(files.end(), file, std::vector<Layer*>{});
+        it->second.push_back(&layer);
+    }
+    const bool grouped = files.size() > 1;
+    for (const auto& entry : files) {
+        const wxTreeListItem parent = grouped ? tree_->AppendItem(root, entry.first, IMG_DOCUMENT) : root;
+        if (grouped) tree_->SetItemData(parent, new NodeData(nullptr, nullptr));
+        for (Layer* layer : entry.second) {
+            const wxTreeListItem layerNode = tree_->AppendItem(parent, layerName(*layer), IMG_LAYER);
+            tree_->SetItemText(layerNode, 1, "A661_LAYER");
+            tree_->SetItemText(layerNode, 2, wxString::Format("%u", static_cast<unsigned>(layer->id)));
+            tree_->SetItemData(layerNode, new NodeData(layer, nullptr));
+            for (const auto& widget : layer->widgets) {
+                if (!itemMatches(widget, needle_) && widget.children.empty()) continue;
+                appendWidgets(layerNode, *layer, widget);
+            }
+            tree_->Expand(layerNode);
         }
-        tree_->Expand(layerNode);
+        if (grouped) tree_->Expand(parent);
     }
-    tree_->Expand(root);
-}
-
-wxTreeItemId WidgetTreePanel::appendWidgets(wxTreeItemId parent, const Layer& layer, const Widget& widget)
-{
-    const wxTreeItemId node = tree_->AppendItem(parent, widgetLabel(widget), -1, -1,
-                                                new NodeData(const_cast<Layer*>(&layer), const_cast<Widget*>(&widget)));
-    for (const auto& child : widget.children) {
-        appendWidgets(node, layer, child);
-    }
-    tree_->Expand(node);
-    return node;
-}
-
-wxTreeItemId WidgetTreePanel::layerItem(const Layer& layer) const
-{
-    if (!tree_->GetRootItem().IsOk()) return wxTreeItemId{};
-    wxTreeItemIdValue cookie;
-    for (wxTreeItemId item = tree_->GetFirstChild(tree_->GetRootItem(), cookie); item.IsOk();
-         item = tree_->GetNextChild(tree_->GetRootItem(), cookie)) {
-        const auto* data = dynamic_cast<NodeData*>(tree_->GetItemData(item));
-        if (data != nullptr && data->layer != nullptr && data->layer->id == layer.id) {
-            return item;
-        }
-    }
-    return wxTreeItemId{};
 }
 
 void WidgetTreePanel::rebuildLayer(const Layer& layer)
 {
-    const wxTreeItemId node = layerItem(layer);
+    const wxTreeListItem node = layerItem(layer);
     if (!node.IsOk()) {
         setDefinition(def_);
         return;
     }
     tree_->Freeze();
-    tree_->DeleteChildren(node);
-    tree_->SetItemText(node, layerLabel(layer));
+    for (wxTreeListItem child = tree_->GetFirstChild(node); child.IsOk(); child = tree_->GetFirstChild(node)) {
+        tree_->DeleteItem(child);
+    }
+    tree_->SetItemText(node, layerName(layer));
     for (const auto& widget : layer.widgets) {
-        appendWidgets(node, layer, widget);
+        if (!itemMatches(widget, needle_) && widget.children.empty()) continue;
+        appendWidgets(node, const_cast<Layer&>(layer), widget);
     }
     tree_->Thaw();
 }
 
+wxTreeListItem WidgetTreePanel::layerItem(const Layer& layer) const
+{
+    if (def_ == nullptr) return wxTreeListItem{};
+    // the layer nodes are either at the top or under the node of their Definition File
+    for (wxTreeListItem item = tree_->GetFirstItem(); item.IsOk(); item = tree_->GetNextItem(item)) {
+        const auto* data = static_cast<const NodeData*>(tree_->GetItemData(item));
+        if (data != nullptr && data->layer == &layer) return item;
+    }
+    return wxTreeListItem{};
+}
+
+wxTreeListItem WidgetTreePanel::findWidgetItem(wxTreeListItem parent, const Widget* widget) const
+{
+    for (wxTreeListItem item = tree_->GetFirstChild(parent); item.IsOk(); item = tree_->GetNextSibling(item)) {
+        const auto* data = static_cast<const NodeData*>(tree_->GetItemData(item));
+        if (data != nullptr && data->widget == widget) return item;
+        if (tree_->GetFirstChild(item).IsOk()) {
+            if (const wxTreeListItem found = findWidgetItem(item, widget); found.IsOk()) return found;
+        }
+    }
+    return wxTreeListItem{};
+}
+
+void WidgetTreePanel::notify(const Layer* layer, const Widget* widget)
+{
+    if (quiet_) return;
+    if (layer == notifiedLayer_ && widget == notifiedWidget_) return;
+    notifiedLayer_ = layer;
+    notifiedWidget_ = widget;
+    if (onSelect) onSelect(layer, widget);
+}
+
 void WidgetTreePanel::selectLayer(const Layer& layer)
 {
-    const wxTreeItemId node = layerItem(layer);
-    if (node.IsOk()) tree_->SelectItem(node);
+    const wxTreeListItem node = layerItem(layer);
+    if (node.IsOk()) {
+        tree_->Select(node);
+        tree_->EnsureVisible(node);
+        notify(&layer, nullptr);
+    }
 }
 
 void WidgetTreePanel::selectWidget(const Layer& layer, const Widget* widget)
@@ -448,58 +733,93 @@ void WidgetTreePanel::selectWidget(const Layer& layer, const Widget* widget)
         selectLayer(layer);
         return;
     }
-    // depth-first search for the node of the widget
-    std::function<bool(const wxTreeItemId&)> find = [&](const wxTreeItemId& item) -> bool {
-        const auto* data = dynamic_cast<NodeData*>(tree_->GetItemData(item));
-        if (data != nullptr && data->widget != nullptr && data->widget->id == widget->id && data->layer->id == layer.id) {
-            tree_->SelectItem(item);
-            tree_->EnsureVisible(item);
-            return true;
-        }
-        wxTreeItemIdValue cookie;
-        for (wxTreeItemId child = tree_->GetFirstChild(item, cookie); child.IsOk();
-             child = tree_->GetNextChild(item, cookie)) {
-            if (find(child)) return true;
-        }
-        return false;
-    };
-    if (def_ != nullptr) {
-        const wxTreeItemId layerNode = layerItem(layer);
-        if (layerNode.IsOk()) find(layerNode);
+    const wxTreeListItem layerNode = layerItem(layer);
+    if (!layerNode.IsOk()) return;
+    if (const wxTreeListItem node = findWidgetItem(layerNode, widget); node.IsOk()) {
+        tree_->Select(node);
+        tree_->EnsureVisible(node);
+        notify(&layer, widget);
     }
 }
 
 void WidgetTreePanel::clearSelection()
 {
-    tree_->Unselect();
+    quiet_ = true;
+    tree_->GetDataView()->UnselectAll();
+    quiet_ = false;
+    notify(nullptr, nullptr);
 }
 
-void WidgetTreePanel::onTreeSelect(wxTreeEvent& event)
+void WidgetTreePanel::onSelection(wxTreeListEvent& event)
 {
-    if (!onSelect) return;
-    const NodeData* data = dynamic_cast<NodeData*>(tree_->GetItemData(event.GetItem()));
-    if (data == nullptr) {
-        onSelect(nullptr, nullptr);
+    // a stale "selection cleared" event may arrive after the control was rebuilt
+    // and a node selected again: the current selection of the control decides
+    const wxTreeListItem item = tree_->GetSelection().IsOk() ? tree_->GetSelection() : event.GetItem();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
+    if (data == nullptr || (data->layer == nullptr && data->widget == nullptr)) {
+        notify(nullptr, nullptr);
         return;
     }
-    onSelect(data->layer, data->widget);
+    notify(data->layer, data->widget);
+}
+
+void WidgetTreePanel::onContextMenuEvent(wxTreeListEvent& event)
+{
+    // the position of the mouse in screen coordinates (the menu opens where the user clicked)
+    wxPoint point = wxGetMousePosition();
+    if (point.x < 0 || point.y < 0) {
+        point = tree_->ClientToScreen(wxPoint(FromDIP(24), FromDIP(24)));
+    }
+    const wxTreeListItem item = event.GetItem();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
+    if (data == nullptr || (data->layer == nullptr && data->widget == nullptr)) {
+        if (onRootContextMenu) onRootContextMenu(point);
+        return;
+    }
+    if (onContextMenu) onContextMenu(data->layer, data->widget, point);
+}
+
+void WidgetTreePanel::onActivated(wxTreeListEvent& event)
+{
+    const wxTreeListItem item = event.GetItem();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
+    if (data == nullptr) return;
+    if (data->layer != nullptr && data->widget == nullptr) {
+        if (onLayerActivated) onLayerActivated(*data->layer);
+    } else if (data->layer == nullptr) {
+        if (tree_->IsExpanded(item)) tree_->Collapse(item);
+        else tree_->Expand(item);
+    }
+}
+
+void WidgetTreePanel::onFilter(wxCommandEvent& event)
+{
+    event.Skip();
+    const wxString clean = filter_->GetValue().Upper().Trim(false).Trim(true);
+    if (clean == needle_) return;
+    needle_ = clean;
+    if (def_ == nullptr) return;
+    // remember the selection, rebuild with the matching widgets only
+    const Layer* layer = selectedLayer();
+    const Widget* widget = selectedWidget();
+    setDefinition(def_);
+    if (layer != nullptr) {
+        if (widget != nullptr) selectWidget(*layer, widget);
+        else selectLayer(*layer);
+    }
 }
 
 const Layer* WidgetTreePanel::selectedLayer() const
 {
-    const NodeData* data = dynamic_cast<NodeData*>(tree_->GetItemData(tree_->GetSelection()));
+    const wxTreeListItem item = tree_->GetSelection();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
     return data != nullptr ? data->layer : nullptr;
 }
 
 const Widget* WidgetTreePanel::selectedWidget() const
 {
-    const NodeData* data = dynamic_cast<NodeData*>(tree_->GetItemData(tree_->GetSelection()));
-    return data != nullptr ? data->widget : nullptr;
-}
-
-Widget* WidgetTreePanel::selectedWidgetMutable() const
-{
-    const NodeData* data = dynamic_cast<NodeData*>(tree_->GetItemData(tree_->GetSelection()));
+    const wxTreeListItem item = tree_->GetSelection();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
     return data != nullptr ? data->widget : nullptr;
 }
 
@@ -510,27 +830,23 @@ Widget* WidgetTreePanel::selectedWidgetMutable() const
 PropertyPanel::PropertyPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    header_ = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
-    wxFont font = header_->GetFont();
-    font.MakeBold();
-    header_->SetFont(font);
-    sizer->Add(header_, 0, wxALIGN_CENTRE_HORIZONTAL | wxALL, 4);
-    sizer->Add(tableHeader(this), 0, wxLEFT | wxRIGHT | wxBOTTOM, 4);
-    grid_ = new wxPropertyGrid(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxPG_DEFAULT_STYLE | wxPG_SPLITTER_AUTO_CENTER);
+    header_ = new HeaderLine(this);
+    sizer->Add(header_, 0, wxEXPAND);
+    grid_ = new wxPropertyGridManager(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                      wxPG_DESCRIPTION | wxPG_SPLITTER_AUTO_CENTER | wxPG_NO_INTERNAL_BORDER);
+    grid_->AddPage("Properties"); // the header needs a selected page
+    grid_->SetColumnTitle(0, "Property");
+    grid_->SetColumnTitle(1, "Value");
+    grid_->GetGrid()->SetVerticalSpacing(FromDIP(2));
     sizer->Add(grid_, 1, wxEXPAND);
     SetSizer(sizer);
-    grid_->Bind(wxEVT_PG_CHANGING, &PropertyPanel::onPropertyChanging, this);
-    grid_->Bind(wxEVT_PG_CHANGED, &PropertyPanel::onPropertyChange, this);
+    grid_->GetGrid()->Bind(wxEVT_PG_CHANGING, &PropertyPanel::onPropertyChanging, this);
+    grid_->GetGrid()->Bind(wxEVT_PG_CHANGED, &PropertyPanel::onPropertyChange, this);
 }
 
 void PropertyPanel::setCatalog(const WidgetCatalog* catalog)
 {
     catalog_ = catalog;
-}
-
-void PropertyPanel::setHeader(const wxString& header)
-{
-    header_->SetLabel(header);
 }
 
 void PropertyPanel::setEditable(bool editable)
@@ -542,35 +858,40 @@ void PropertyPanel::clear()
 {
     widget_ = nullptr;
     layer_ = nullptr;
-    header_->SetLabel(wxEmptyString);
-    grid_->Clear();
+    header_->clear();
+    grid_->GetGrid()->Clear();
 }
 
-void PropertyPanel::showWidget(const Widget* widget)
+void PropertyPanel::showWidget(const Widget* widget, const Layer* layer)
 {
     widget_ = widget;
     layer_ = nullptr;
-    grid_->Clear();
+    grid_->GetGrid()->Clear();
     if (widget == nullptr) {
-        header_->SetLabel(wxEmptyString);
+        header_->clear();
         return;
     }
-    setHeader(wxString::Format("Widget ID: %u   %s", static_cast<unsigned>(widget->id), wxString::FromUTF8(widget->type)));
+    std::string subtitle = std::string(widget->type) + "   ID " + std::to_string(widget->id);
+    if (layer != nullptr) subtitle += "   layer " + layer->name;
+    header_->set(widgetIcon(widget->type), widgetName(*widget), wxString::FromUTF8(subtitle));
     const WidgetCatalog& catalog = catalog_ != nullptr ? *catalog_ : WidgetCatalog::forSupplement(6);
-    populatePropertyGrid(grid_, *widget, catalog, editable_);
+    populatePropertyGrid(grid_->GetGrid(), *widget, catalog, editable_);
 }
 
 void PropertyPanel::showLayer(const Layer* layer)
 {
     layer_ = layer;
     widget_ = nullptr;
-    grid_->Clear();
+    grid_->GetGrid()->Clear();
     if (layer == nullptr) {
-        header_->SetLabel(wxEmptyString);
+        header_->clear();
         return;
     }
-    setHeader(wxString::Format("Layer : %s (ID: %u )", wxString::FromUTF8(layer->name), static_cast<unsigned>(layer->id)));
-    populateLayerGrid(grid_, *layer);
+    header_->set(icons::layers(), layerName(*layer),
+                 wxString::Format("A661_LAYER   ID %u   application %u   %lld x %lld", static_cast<unsigned>(layer->id),
+                                  static_cast<unsigned>(layer->appliId), static_cast<long long>(layer->width),
+                                  static_cast<long long>(layer->height)));
+    populateLayerGrid(grid_->GetGrid(), *layer);
 }
 
 void PropertyPanel::refreshValues()
@@ -579,52 +900,11 @@ void PropertyPanel::refreshValues()
     else if (layer_ != nullptr) showLayer(layer_);
 }
 
-void populatePropertyGrid(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog, bool editable)
-{
-    grid->Freeze();
-    const wxPGProperty* idProp = grid->Append(new wxIntProperty("ID", "ID", static_cast<long>(widget.id)));
-    grid->SetPropertyReadOnly(idProp);
-    const wxPGProperty* nameProp = grid->Append(new wxStringProperty("Name", "Name", wxString::FromUTF8(widget.name)));
-    grid->SetPropertyReadOnly(nameProp, !editable);
-    for (const catalog::ParamDef* def : catalog.params(widget.type)) {
-        const Prop* current = widget.find(def->name);
-        if (current == nullptr && !editable) continue; // not set in the file
-        const std::string raw = current != nullptr ? current->raw : std::string();
-        wxPGProperty* prop = makeProperty(*def, raw, wxString::FromUTF8(def->name));
-        prop->SetHelpString(wxString::FromUTF8(std::string(def->arincId) + (def->runtime ? "  (run-time parameter)" : "") +
-                                               "  " + std::string(displayType(*def))));
-        grid->Append(prop);
-        grid->SetPropertyReadOnly(prop, !editable || !def->runtime);
-        if (!def->runtime) grid->SetPropertyTextColour(prop, wxColour(160, 160, 160)); // design-time only
-    }
-    // properties of the file that are not in the catalogue
-    wxPGProperty* extra = nullptr;
-    for (const Prop& p : widget.props) {
-        if (catalog.findParam(widget.type, p.name) != nullptr || p.name == "Name" || p.name == "ID") continue;
-        if (extra == nullptr) extra = grid->Append(new wxPropertyCategory("Other properties", "extra"));
-        wxPGProperty* prop = grid->AppendIn(extra, new wxStringProperty(p.name, p.name, wxString::FromUTF8(p.raw)));
-        if (!editable) grid->SetPropertyReadOnly(prop);
-    }
-    grid->ExpandAll();
-    grid->Thaw();
-}
-
-void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer)
-{
-    grid->Freeze();
-    grid->SetPropertyReadOnly(grid->Append(new wxStringProperty("Name", "Name", wxString::FromUTF8(layer.name))));
-    grid->Append(new wxIntProperty("ID", "ID", static_cast<long>(layer.id)));
-    grid->Append(new wxIntProperty("Width", "Width", static_cast<long>(layer.width)));
-    grid->Append(new wxIntProperty("Height", "Height", static_cast<long>(layer.height)));
-    grid->Append(new wxIntProperty("ContextNumber", "ContextNumber", static_cast<long>(layer.context)));
-    grid->Thaw();
-}
-
 void PropertyPanel::onPropertyChanging(wxPropertyGridEvent& event)
 {
     if (!editable_ || widget_ == nullptr) return;
     const std::string name = event.GetPropertyName().ToStdString();
-    if (name == "Name" || name == "ID") return;
+    if (name == "Name" || name == "ID" || name == "Type") return;
     const WidgetCatalog& catalog = catalog_ != nullptr ? *catalog_ : WidgetCatalog::forSupplement(6);
     const catalog::ParamDef* def = catalog.findParam(widget_->type, name);
     if (def == nullptr) return; // free-form property
@@ -646,7 +926,170 @@ void PropertyPanel::onPropertyChanging(wxPropertyGridEvent& event)
 void PropertyPanel::onPropertyChange(wxPropertyGridEvent& event)
 {
     if (!editable_ || widget_ == nullptr || !onChange) return;
-    onChange(widget_, event.GetPropertyName().ToStdString(), propertyText(event.GetProperty()));
+    const std::string name = event.GetPropertyName().ToStdString();
+    if (name == "Type" || name == "ID") return;
+    onChange(widget_, name, propertyText(event.GetProperty()));
+}
+
+wxPGProperty* makeProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name)
+{
+    if (def.enumeratorCount > 0 && def.type != catalog::WireType::Bool) {
+        wxPGChoices choices;
+        long selected = -1;
+        const auto value = static_cast<long>(parseInteger(raw).value_or(enumeratorValue(def, raw).value_or(0)));
+        for (std::size_t i = 0; i < def.enumeratorCount; ++i) {
+            choices.Add(wxString::FromUTF8(def.enumerators[i].name));
+            if (static_cast<long>(def.enumerators[i].value) == value) selected = static_cast<long>(i);
+        }
+        return new wxEnumProperty(name, name, choices, raw.empty() ? -1 : selected);
+    }
+    switch (def.type) {
+    case catalog::WireType::Bool: {
+        auto* prop = new wxBoolProperty(name, name, parseBool(raw).value_or(false));
+        prop->SetAttribute(wxPG_BOOL_USE_CHECKBOX, true);
+        return prop;
+    }
+    case catalog::WireType::Float:
+    case catalog::WireType::Fr180:
+    case catalog::WireType::Fr32768:
+    case catalog::WireType::Fr1:
+        return new wxFloatProperty(name, name, parseReal(raw).value_or(0.0));
+    case catalog::WireType::String:
+    case catalog::WireType::Bcd:
+    case catalog::WireType::Void:
+        return new wxStringProperty(name, name, wxString::FromUTF8(raw));
+    case catalog::WireType::StringArray:
+    case catalog::WireType::BoolArray:
+    case catalog::WireType::UShortArray:
+    case catalog::WireType::LongArray:
+    case catalog::WireType::LongLongArray:
+    case catalog::WireType::FloatArray:
+    case catalog::WireType::Buffer:
+    case catalog::WireType::BufferStruct:
+    case catalog::WireType::Struct:
+        return new wxLongStringProperty(name, name, wxString::FromUTF8(raw));
+    case catalog::WireType::UChar:
+    case catalog::WireType::Char:
+    case catalog::WireType::Short:
+    case catalog::WireType::UShort:
+    case catalog::WireType::Long:
+    case catalog::WireType::ULong:
+    case catalog::WireType::LongLong:
+    default: {
+        auto* prop = new wxIntProperty(name, name, static_cast<long>(parseInteger(raw).value_or(0)));
+        if (isIntegerType(def.type) && def.type != catalog::WireType::Char && def.type != catalog::WireType::Short &&
+            def.type != catalog::WireType::Long && def.type != catalog::WireType::LongLong) {
+            prop->SetAttribute(wxPG_ATTR_MIN, 0);
+        }
+        return prop;
+    }
+    }
+}
+
+std::string propertyText(const wxPGProperty* prop)
+{
+    if (prop == nullptr) return {};
+    const wxVariant value = prop->GetValue();
+    if (value.IsType("string")) return value.GetString().ToStdString();
+    if (value.IsType("bool")) return value.GetBool() ? "A661_TRUE" : "A661_FALSE";
+    if (value.IsType("double")) {
+        std::string text = std::to_string(value.GetDouble());
+        if (text.find('.') != std::string::npos) {
+            while (!text.empty() && text.back() == '0') text.pop_back();
+            if (!text.empty() && text.back() == '.') text.pop_back();
+        }
+        return text;
+    }
+    if (value.IsType("long")) {
+        if (prop->GetChoices().GetCount() > 0) {
+            const int index = static_cast<int>(value.GetLong());
+            if (index >= 0 && index < static_cast<int>(prop->GetChoices().GetCount())) {
+                return prop->GetChoices().GetLabel(index).ToStdString();
+            }
+        }
+        return std::to_string(value.GetLong());
+    }
+    return value.MakeString().ToStdString();
+}
+
+void populatePropertyGrid(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog, bool editable)
+{
+    grid->Freeze();
+    grid->Clear();
+    auto* identification = grid->Append(new wxPropertyCategory("Identification", "identification"));
+    wxPGProperty* type = grid->AppendIn(identification, new wxStringProperty("Type", "Type", wxString::FromUTF8(widget.type)));
+    type->SetHelpString("Type of the widget (ARINC 661 name)");
+    grid->SetPropertyReadOnly(type);
+    wxPGProperty* id = grid->AppendIn(identification, new wxIntProperty("ID", "ID", static_cast<long>(widget.id)));
+    id->SetHelpString("Widget identifier, unique inside the layer");
+    grid->SetPropertyReadOnly(id);
+    wxPGProperty* name = grid->AppendIn(identification, new wxStringProperty("Name", "Name", wxString::FromUTF8(widget.name)));
+    name->SetHelpString("Name of the widget in the Definition File");
+    grid->SetPropertyReadOnly(name, !editable);
+    wxPGProperty* layout = nullptr;
+    wxPGProperty* appearance = nullptr;
+    wxPGProperty* parameters = nullptr;
+    for (const catalog::ParamDef* def : catalog.params(widget.type)) {
+        const Prop* current = widget.find(def->name);
+        if (current == nullptr && !editable) continue; // not set in the file
+        const std::string raw = current != nullptr ? current->raw : std::string();
+        wxPGProperty* prop = makeProperty(*def, raw, wxString::FromUTF8(def->name));
+        prop->SetHelpString(helpOf(*def));
+        wxPGProperty* group = nullptr;
+        switch (groupOf(*def)) {
+        case Group::Layout:
+            if (layout == nullptr) layout = grid->Append(new wxPropertyCategory("Layout", "layout"));
+            group = layout;
+            break;
+        case Group::Appearance:
+            if (appearance == nullptr) appearance = grid->Append(new wxPropertyCategory("Appearance", "appearance"));
+            group = appearance;
+            break;
+        default:
+            if (parameters == nullptr) parameters = grid->Append(new wxPropertyCategory("Parameters", "parameters"));
+            group = parameters;
+            break;
+        }
+        grid->AppendIn(group, prop);
+        grid->SetPropertyReadOnly(prop, !editable);
+        // a parameter not set in the file is shown in a muted colour until it gets a value
+        if (current == nullptr) grid->SetPropertyTextColour(prop, theme::muted());
+    }
+    // properties of the file that are not in the catalogue
+    wxPGProperty* extra = nullptr;
+    for (const Prop& p : widget.props) {
+        if (catalog.findParam(widget.type, p.name) != nullptr || p.name == "Name" || p.name == "ID") continue;
+        if (extra == nullptr) extra = grid->Append(new wxPropertyCategory("Other properties", "extra"));
+        wxPGProperty* prop = grid->AppendIn(extra, new wxStringProperty(wxString::FromUTF8(p.name), wxString::FromUTF8(p.name),
+                                                                       wxString::FromUTF8(p.raw)));
+        if (!editable) grid->SetPropertyReadOnly(prop);
+    }
+    grid->ExpandAll(true);
+    grid->Thaw();
+}
+
+void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer)
+{
+    grid->Freeze();
+    grid->Clear();
+    wxPGProperty* name = grid->Append(new wxStringProperty("Name", "Name", wxString::FromUTF8(layer.name)));
+    grid->SetPropertyReadOnly(name);
+    wxPGProperty* id = grid->Append(new wxIntProperty("ID", "ID", static_cast<long>(layer.id)));
+    id->SetHelpString("Layer identifier (A661_LAYER_ID), unique for the application");
+    grid->SetPropertyReadOnly(id);
+    wxPGProperty* appli = grid->Append(new wxIntProperty("AppliID", "AppliID", static_cast<long>(layer.appliId)));
+    appli->SetHelpString("Application the layer belongs to (A661_APPLI_ID)");
+    grid->SetPropertyReadOnly(appli);
+    wxPGProperty* width = grid->Append(new wxIntProperty("Width", "Width", static_cast<long>(layer.width)));
+    width->SetHelpString("A661_SIZE_X   width of the layer (1/100 mm)");
+    grid->SetPropertyReadOnly(width);
+    wxPGProperty* height = grid->Append(new wxIntProperty("Height", "Height", static_cast<long>(layer.height)));
+    height->SetHelpString("A661_SIZE_Y   height of the layer (1/100 mm)");
+    grid->SetPropertyReadOnly(height);
+    wxPGProperty* context = grid->Append(new wxIntProperty("ContextNumber", "ContextNumber", static_cast<long>(layer.context)));
+    context->SetHelpString("A661_CONTEXT_NUMBER   context of the layer at start-up");
+    grid->SetPropertyReadOnly(context);
+    grid->Thaw();
 }
 
 // ---------------------------------------------------------------------------
@@ -735,30 +1178,31 @@ bool encodeMessage(const PendingMessage& message, proto::MessageWriter& writer)
 }
 
 // ---------------------------------------------------------------------------
-// MessagePanel
+// OutboxPanel
 // ---------------------------------------------------------------------------
 
-MessagePanel::MessagePanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
+OutboxPanel::OutboxPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    auto* row = new wxBoxSizer(wxHORIZONTAL);
-    tree_ = new wxTreeCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                           wxTR_DEFAULT_STYLE | wxTR_HIDE_ROOT | wxBORDER_SUNKEN);
-    row->Add(tree_, 1, wxEXPAND);
-    auto* buttons = new wxBoxSizer(wxVERTICAL);
-    remove_ = new wxButton(this, wxID_ANY, "Remove");
-    clear_ = new wxButton(this, wxID_ANY, "Clear");
-    buttons->Add(remove_, 0, wxALL, 4);
-    buttons->Add(clear_, 0, wxALL, 4);
-    row->Add(buttons, 0, wxEXPAND);
-    sizer->Add(row, 1, wxEXPAND);
-    send_ = new wxButton(this, wxID_ANY, "Send");
-    sizer->Add(send_, 0, wxALIGN_RIGHT | wxALL, 4);
+    bar_ = new wxAuiToolBar(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxAUI_TB_PLAIN_BACKGROUND);
+    bar_->SetToolBitmapSize(FromDIP(wxSize(18, 18)));
+    bar_->AddTool(ID_OUT_SEND, "Send", icons::send(), "Send the queued messages to the CDS");
+    bar_->AddSeparator();
+    bar_->AddTool(ID_OUT_REMOVE, "Remove", icons::minus(), "Remove the selected message");
+    bar_->AddTool(ID_OUT_CLEAR, "Clear", icons::erase(), "Remove every message");
+    bar_->Realize();
+    sizer->Add(bar_, 0, wxEXPAND);
+    list_ = new wxDataViewListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_ROW_LINES | wxDV_SINGLE);
+    list_->AppendTextColumn("#", wxDATAVIEW_CELL_INERT, FromDIP(40), wxALIGN_RIGHT);
+    list_->AppendTextColumn("Layer", wxDATAVIEW_CELL_INERT, FromDIP(110), wxALIGN_LEFT);
+    list_->AppendTextColumn("Widget", wxDATAVIEW_CELL_INERT, FromDIP(120), wxALIGN_LEFT);
+    list_->AppendTextColumn("Message", wxDATAVIEW_CELL_INERT, FromDIP(220), wxALIGN_LEFT);
+    list_->AppendTextColumn("Content", wxDATAVIEW_CELL_INERT, wxCOL_WIDTH_AUTOSIZE, wxALIGN_LEFT);
+    sizer->Add(list_, 1, wxEXPAND);
     SetSizer(sizer);
-    tree_->AddRoot("Message");
-    remove_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onRemove(); });
-    clear_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { clear(); });
-    send_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    bar_->Bind(wxEVT_TOOL, [this](wxCommandEvent&) { removeSelected(); }, ID_OUT_REMOVE);
+    bar_->Bind(wxEVT_TOOL, [this](wxCommandEvent&) { clear(); }, ID_OUT_CLEAR);
+    bar_->Bind(wxEVT_TOOL, [this](wxCommandEvent&) {
         std::vector<PendingMessage> batch;
         for (const PendingMessage& item : messages_) {
             proto::MessageWriter writer(proto::Endian::Big);
@@ -768,83 +1212,61 @@ MessagePanel::MessagePanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
         if (batch.empty()) return;
         if (onSend) onSend(std::move(batch));
         clear();
-    });
+    }, ID_OUT_SEND);
     updateButtons();
 }
 
-void MessagePanel::rebuild()
+void OutboxPanel::rebuild()
 {
-    tree_->Freeze();
-    tree_->DeleteAllItems();
-    const wxTreeItemId root = tree_->AddRoot("Message");
+    list_->DeleteAllItems();
     for (std::size_t i = 0; i < messages_.size(); ++i) {
         const PendingMessage& message = messages_[i];
-        const wxString layerText = message.layer != nullptr
-                                       ? wxString::Format("%s (%u)", wxString::FromUTF8(message.layer->name),
-                                                          static_cast<unsigned>(message.layer->id))
-                                       : wxString("?");
-        wxTreeItemId layerNode;
-        wxTreeItemIdValue cookie;
-        for (wxTreeItemId item = tree_->GetFirstChild(root, cookie); item.IsOk();
-             item = tree_->GetNextChild(root, cookie)) {
-            if (tree_->GetItemText(item) == layerText) layerNode = item;
-        }
-        if (!layerNode.IsOk()) layerNode = tree_->AppendItem(root, layerText);
-        if (message.widget == nullptr) {
-            tree_->AppendItem(layerNode, wxString::FromUTF8(message.title), -1, -1, new MessageData(i));
-        } else {
-            const wxString widgetText = wxString::Format("%s (%u)", wxString::FromUTF8(message.widget->name),
-                                                          static_cast<unsigned>(message.widget->id));
-            wxTreeItemId widgetNode;
-            for (wxTreeItemId item = tree_->GetFirstChild(layerNode, cookie); item.IsOk();
-                 item = tree_->GetNextChild(layerNode, cookie)) {
-                if (tree_->GetItemText(item) == widgetText) widgetNode = item;
-            }
-            if (!widgetNode.IsOk()) widgetNode = tree_->AppendItem(layerNode, widgetText);
-            tree_->AppendItem(widgetNode, wxString::FromUTF8(message.title), -1, -1, new MessageData(i));
-        }
+        wxVector<wxVariant> row;
+        row.push_back(wxVariant(static_cast<long>(i + 1)));
+        row.push_back(wxVariant(message.layer != nullptr ? layerName(*message.layer) : wxString("?")));
+        row.push_back(wxVariant(message.widget != nullptr ? widgetName(*message.widget) : wxString("*")));
+        row.push_back(wxVariant(wxString::FromUTF8(message.title)));
+        row.push_back(wxVariant(wxString::FromUTF8(message.error.empty() ? message.summary() : "ERROR: " + message.error)));
+        list_->AppendItem(row, static_cast<wxUIntPtr>(i));
     }
-    tree_->ExpandAll();
-    tree_->Thaw();
+    if (!messages_.empty()) list_->SelectRow(messages_.size() - 1);
 }
 
-void MessagePanel::add(const PendingMessage& message)
+void OutboxPanel::add(const PendingMessage& message)
 {
     messages_.push_back(message);
     rebuild();
     updateButtons();
 }
 
-void MessagePanel::clear()
+void OutboxPanel::removeSelected()
+{
+    const int row = list_->GetSelectedRow();
+    if (row < 0 || row >= static_cast<int>(messages_.size())) return;
+    messages_.erase(messages_.begin() + row);
+    rebuild();
+    updateButtons();
+}
+
+void OutboxPanel::clear()
 {
     messages_.clear();
     rebuild();
     updateButtons();
 }
 
-void MessagePanel::setConnected(bool connected)
+void OutboxPanel::setConnected(bool connected)
 {
     connected_ = connected;
     updateButtons();
 }
 
-void MessagePanel::updateButtons()
+void OutboxPanel::updateButtons()
 {
-    remove_->Enable(!messages_.empty());
-    clear_->Enable(!messages_.empty());
-    send_->Enable(connected_ && !messages_.empty());
-}
-
-void MessagePanel::onRemove()
-{
-    const wxTreeItemId selected = tree_->GetSelection();
-    if (selected.IsOk()) {
-        if (const auto* data = dynamic_cast<MessageData*>(tree_->GetItemData(selected)); data != nullptr) {
-            messages_.erase(messages_.begin() + static_cast<std::ptrdiff_t>(data->index));
-            rebuild();
-            updateButtons();
-        }
-    }
+    bar_->EnableTool(ID_OUT_SEND, connected_ && !messages_.empty());
+    bar_->EnableTool(ID_OUT_REMOVE, !messages_.empty());
+    bar_->EnableTool(ID_OUT_CLEAR, !messages_.empty());
+    if (onChanged) onChanged();
 }
 
 // ---------------------------------------------------------------------------
@@ -854,31 +1276,53 @@ void MessagePanel::onRemove()
 ElementPanel::ElementPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    header_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    sizer->Add(header_, 0, wxALL, 6);
-    listBox_ = new wxStaticBoxSizer(wxVERTICAL, this, "Messages");
-    messages_ = new wxListBox(listBox_->GetStaticBox(), wxID_ANY);
-    listBox_->Add(messages_, 1, wxEXPAND | wxALL, 4);
-    sizer->Add(listBox_, 1, wxEXPAND | wxLEFT | wxRIGHT, 4);
-    header_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    contentTitle_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
-    tableHeader_ = tableHeader(this);
-    sizer->Add(contentTitle_, 0, wxLEFT | wxRIGHT | wxTOP, 6);
-    sizer->Add(tableHeader_, 0, wxLEFT | wxRIGHT | wxBOTTOM, 4);
-    content_ = new wxPropertyGrid(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                  wxPG_DEFAULT_STYLE | wxPG_SPLITTER_AUTO_CENTER | wxPG_TOOLTIPS);
-    content_->SetVerticalSpacing(2);
-    sizer->Add(content_, 2, wxEXPAND | wxLEFT | wxRIGHT, 4);
+    header_ = new HeaderLine(this);
+    sizer->Add(header_, 0, wxEXPAND);
+    empty_ = new wxStaticText(this, wxID_ANY, "Select a layer or a widget in the tree\nto see its run-time messages.");
+    empty_->SetForegroundColour(theme::muted());
+    sizer->Add(empty_, 1, wxALIGN_CENTRE_HORIZONTAL | wxALIGN_CENTRE_VERTICAL | wxALL, 16);
+
+    contentSizer_ = new wxBoxSizer(wxVERTICAL);
+    filter_ = new wxSearchCtrl(this, wxID_ANY, wxEmptyString);
+    filter_->SetDescriptiveText("Filter messages");
+    filter_->ShowSearchButton(true);
+    filter_->ShowCancelButton(true);
+    contentSizer_->Add(filter_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    messages_ = new wxListView(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
+    messages_->AppendColumn("Message", wxLIST_FORMAT_LEFT, 220);
+    messages_->AppendColumn("Kind", wxLIST_FORMAT_LEFT, 90);
+    messages_->AppendColumn("Parts", wxLIST_FORMAT_LEFT, 60);
+    contentSizer_->Add(messages_, 2, wxEXPAND | wxALL, 6);
+    contentSizer_->Add(new wxStaticText(this, wxID_ANY, "Content of the selected message"), 0, wxLEFT | wxRIGHT | wxTOP, 6);
+    content_ = new wxPropertyGridManager(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxPG_DESCRIPTION | wxPG_SPLITTER_AUTO_CENTER);
+    content_->AddPage("Content");
+    content_->SetColumnTitle(0, "Property");
+    content_->SetColumnTitle(1, "Value");
+    contentSizer_->Add(content_, 3, wxEXPAND | wxLEFT | wxRIGHT, 6);
     auto* bottom = new wxBoxSizer(wxHORIZONTAL);
     bottom->AddStretchSpacer();
-    add_ = new wxButton(this, wxID_ANY, "Add");
-    bottom->Add(add_, 0, wxALL, 4);
-    sizer->Add(bottom, 0, wxEXPAND);
+    add_ = new wxButton(this, wxID_ANY, "Add to outbox");
+    add_->SetBitmap(icons::plus());
+    bottom->Add(add_, 0, wxALL, 8);
+    contentSizer_->Add(bottom, 0, wxEXPAND);
+    sizer->Add(contentSizer_, 1, wxEXPAND);
     SetSizer(sizer);
+    contentSizer_->Show(false);
+    add_->Disable();
 
-    messages_->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { onMessageSelected(); });
-    content_->Bind(wxEVT_PG_CHANGED, [this](wxPropertyGridEvent& e) { onMessageEdited(e); });
+    messages_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { onMessageSelected(); });
+    content_->GetGrid()->Bind(wxEVT_PG_CHANGED, [this](wxPropertyGridEvent& e) { onMessageEdited(e); });
     add_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAddPressed(); });
+    filter_->Bind(wxEVT_TEXT, &ElementPanel::onFilter, this);
+    filter_->Bind(wxEVT_SEARCHCTRL_CANCEL_BTN, [this](wxCommandEvent&) { filter_->SetValue(wxEmptyString); });
+    Bind(wxEVT_SIZE, [this](wxSizeEvent& e) {
+        e.Skip();
+        if (!contentSizer_->AreAnyItemsShown()) return;
+        int used = 0;
+        for (int col = 1; col < 3; ++col) used += messages_->GetColumnWidth(col);
+        const int rest = messages_->GetClientSize().GetWidth() - used - FromDIP(4);
+        if (rest > FromDIP(100)) messages_->SetColumnWidth(0, rest);
+    });
 }
 
 void ElementPanel::clear()
@@ -887,28 +1331,14 @@ void ElementPanel::clear()
     layer_ = nullptr;
     widget_ = nullptr;
     ids_.clear();
+    rows_.clear();
     current_ = PendingMessage{};
-    header_->SetLabel(wxEmptyString);
-    messages_->Clear();
-    contentTitle_->SetLabel(wxEmptyString);
-    content_->Clear();
-    add_->Enable(false);
-    // an empty panel until an element is selected (as the reference client)
-    listBox_->Show(false);
-    contentTitle_->Show(false);
-    tableHeader_->Show(false);
-    content_->Show(false);
-    add_->Show(false);
-    Layout();
-}
-
-void ElementPanel::showContent()
-{
-    listBox_->Show(true);
-    contentTitle_->Show(true);
-    tableHeader_->Show(true);
-    content_->Show(true);
-    add_->Show(true);
+    header_->clear();
+    messages_->DeleteAllItems();
+    content_->GetGrid()->Clear();
+    add_->Disable();
+    empty_->Show(true);
+    contentSizer_->Show(false);
     Layout();
 }
 
@@ -918,6 +1348,31 @@ void ElementPanel::setConnected(bool connected)
     add_->Enable(connected && !current_.title.empty());
 }
 
+void ElementPanel::showMessages()
+{
+    empty_->Show(false);
+    contentSizer_->Show(true);
+    const wxString needle = filter_->GetValue().Upper();
+    messages_->DeleteAllItems();
+    rows_.clear();
+    long row = 0;
+    for (std::size_t i = 0; i < ids_.size(); ++i) {
+        const PendingMessage message = widget_ != nullptr && catalog_ != nullptr
+                                           ? makeParameterMessage(*catalog_, *layer_, *widget_, ids_[i])
+                                           : makeLayerRequest(*layer_, ids_[i]);
+        if (!needle.empty() && !wxString::FromUTF8(message.title).Upper().Contains(needle)) continue;
+        rows_.push_back(i);
+        messages_->InsertItem(row, widgetTypeName(message.title));
+        messages_->SetItem(row, 1, message.request ? "request" : "message");
+        messages_->SetItem(row, 2, wxString::Format("%zu", message.names.size()));
+        ++row;
+    }
+    if (messages_->GetItemCount() > 0) {
+        messages_->SetItemState(0, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+    }
+    Layout();
+}
+
 void ElementPanel::showWidget(const WidgetCatalog* catalog, const Layer* layer, const Widget* widget)
 {
     clear();
@@ -925,16 +1380,13 @@ void ElementPanel::showWidget(const WidgetCatalog* catalog, const Layer* layer, 
     layer_ = layer;
     widget_ = widget;
     if (widget == nullptr || layer == nullptr || catalog == nullptr) return;
-    header_->SetLabel(wxString::Format("%s   ID: %u", wxString::FromUTF8(widget->type), static_cast<unsigned>(widget->id)));
-    showContent();
+    header_->set(widgetIcon(widget->type), widgetName(*widget),
+                 wxString::FromUTF8(std::string(widget->type) + "   ID " + std::to_string(widget->id) + "   layer " +
+                                    layer->name));
     std::vector<const catalog::MessageDef*> list = catalog->messages(widget->type);
     std::sort(list.begin(), list.end(), [](const catalog::MessageDef* a, const catalog::MessageDef* b) { return a->hexId < b->hexId; });
-    for (const catalog::MessageDef* message : list) {
-        ids_.push_back(message->hexId);
-        messages_->Append(wxString::FromUTF8(message->arincId));
-    }
-    if (messages_->GetCount() > 0) messages_->SetSelection(0);
-    onMessageSelected();
+    for (const catalog::MessageDef* message : list) ids_.push_back(message->hexId);
+    showMessages();
 }
 
 void ElementPanel::showLayer(const WidgetCatalog* catalog, const Layer* layer)
@@ -943,55 +1395,59 @@ void ElementPanel::showLayer(const WidgetCatalog* catalog, const Layer* layer)
     catalog_ = catalog;
     layer_ = layer;
     if (layer == nullptr) return;
-    header_->SetLabel(wxString::Format("appliID: %u    layerID: %u", static_cast<unsigned>(layer->appliId),
-                                       static_cast<unsigned>(layer->id)));
-    showContent();
-    listBox_->GetStaticBox()->SetLabel("Requests");
+    header_->set(icons::layers(), layerName(*layer),
+                 wxString::Format("A661_LAYER   application %u   layer ID %u", static_cast<unsigned>(layer->appliId),
+                                  static_cast<unsigned>(layer->id)));
     for (const std::uint16_t request : {proto::ReqLayerActive, proto::ReqLayerInactive, proto::ReqLayerVisible, proto::ReqFocusOnWidget}) {
         ids_.push_back(request);
-        messages_->Append(wxString::FromUTF8(proto::requestName(request)));
     }
-    if (messages_->GetCount() > 0) messages_->SetSelection(0);
-    onMessageSelected();
+    showMessages();
+}
+
+void ElementPanel::onFilter(wxCommandEvent& event)
+{
+    event.Skip();
+    if (layer_ != nullptr) showMessages();
 }
 
 void ElementPanel::onMessageSelected()
 {
-    const int selection = messages_->GetSelection();
-    content_->Clear();
-    if (selection < 0 || layer_ == nullptr || selection >= static_cast<int>(ids_.size())) {
+    const long selection = messages_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+    content_->GetGrid()->Clear();
+    if (selection < 0 || layer_ == nullptr || selection >= static_cast<long>(rows_.size())) {
         current_ = PendingMessage{};
-        contentTitle_->SetLabel(wxEmptyString);
-        add_->Enable(false);
+        add_->Disable();
         return;
     }
-    const std::uint16_t id = ids_[static_cast<std::size_t>(selection)];
+    const std::uint16_t id = ids_[rows_[static_cast<std::size_t>(selection)]];
     current_ = widget_ != nullptr && catalog_ != nullptr ? makeParameterMessage(*catalog_, *layer_, *widget_, id)
                                                           : makeLayerRequest(*layer_, id);
-    const std::string kind = current_.request ? "Request " : "Message ";
-    contentTitle_->SetLabel(wxString::FromUTF8(kind + current_.title));
-    content_->Freeze();
+    wxPropertyGrid* grid = content_->GetGrid();
+    grid->Freeze();
     if (current_.request) {
         for (std::size_t i = 0; i < current_.names.size(); ++i) {
-            content_->Append(new wxIntProperty(wxString::FromUTF8(current_.names[i]), wxString::FromUTF8(current_.names[i]),
-                                               static_cast<long>(integerValue(current_.values[i]))));
+            auto* prop = grid->Append(new wxIntProperty(wxString::FromUTF8(current_.names[i]),
+                                                        wxString::FromUTF8(current_.names[i]),
+                                                        static_cast<long>(integerValue(current_.values[i]))));
+            prop->SetHelpString("Content of the request");
         }
     } else {
         for (std::size_t i = 0; i < current_.names.size(); ++i) {
             const wxString name = wxString::FromUTF8(current_.names[i]);
-            wxPGProperty* prop = nullptr;
             const catalog::ParamDef* param = catalog_->findParam(widget_->type, current_.names[i]);
+            wxPGProperty* prop = nullptr;
             if (param != nullptr) {
                 prop = makeProperty(*param, toDfText(*param, current_.values[i]), name);
+                prop->SetHelpString(helpOf(*param));
             } else if (current_.types[i] == catalog::WireType::String) {
                 prop = new wxStringProperty(name, name, wxString::FromUTF8(toString(current_.values[i])));
             } else {
                 prop = new wxIntProperty(name, name, static_cast<long>(integerValue(current_.values[i])));
             }
-            content_->Append(prop);
+            grid->Append(prop);
         }
     }
-    content_->Thaw();
+    grid->Thaw();
     add_->Enable(connected_ && !current_.title.empty());
 }
 
@@ -1021,50 +1477,129 @@ void ElementPanel::onAddPressed()
 // ---------------------------------------------------------------------------
 
 WidgetChooserDialog::WidgetChooserDialog(wxWindow* parent, const WidgetCatalog& catalog, const wxString& title)
-    : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxSize(720, 560), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+    : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, parent->FromDIP(wxSize(760, 560)),
+               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+      catalog_(catalog)
 {
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    auto* scroll = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
-    scroll->SetScrollRate(10, 10);
-    auto* groups = new wxBoxSizer(wxVERTICAL);
-    constexpr int perRow = 8; // 8 icon buttons per row, as in the reference editor
-    for (const catalog::WidgetCategory category : kCategories) {
-        const std::vector<std::string> types = catalog.widgetTypes(category);
-        if (types.empty()) continue;
-        auto* box = new wxStaticBoxSizer(wxVERTICAL, scroll, categoryName(category));
-        auto* grid = new wxFlexGridSizer(perRow, 4, 4);
-        for (const std::string& type : types) {
-            auto* button = new wxButton(scroll, wxID_ANY, wxString::FromUTF8(type.substr(5)), wxDefaultPosition, wxSize(150, 28));
-            button->SetToolTip(wxString::FromUTF8(type));
-            button->Bind(wxEVT_BUTTON, [this, type](wxCommandEvent& e) {
-                const bool confirmed = chosen_ == type;
-                chosen_ = type;
-                if (confirmed) EndModal(wxID_OK);
-                else e.Skip();
-            });
-            grid->Add(button, 0, wxEXPAND);
-        }
-        box->Add(grid, 1, wxEXPAND | wxALL, 4);
-        groups->Add(box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
-    }
-    scroll->SetSizer(groups);
-    sizer->Add(scroll, 1, wxEXPAND | wxALL, 8);
+    auto* filters = new wxBoxSizer(wxHORIZONTAL);
+    category_ = new wxChoice(this, ID_CHOOSER_CATEGORY);
+    category_->Append("Every category");
+    for (const catalog::WidgetCategory category : kCategories) category_->Append(categoryName(category));
+    category_->SetSelection(0);
+    filters->Add(new wxStaticText(this, wxID_ANY, "Category"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxTOP | wxBOTTOM, 8);
+    filters->Add(category_, 0, wxALIGN_CENTER_VERTICAL | wxALL, 8);
+    search_ = new wxSearchCtrl(this, wxID_ANY, wxEmptyString);
+    search_->SetDescriptiveText("Search a widget type (PANEL, BUTTON, LABEL ...)");
+    search_->ShowSearchButton(true);
+    search_->ShowCancelButton(true);
+    filters->Add(search_, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxTOP | wxBOTTOM, 8);
+    sizer->Add(filters, 0, wxEXPAND);
+    list_ = new wxDataViewListCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_ROW_LINES | wxDV_SINGLE);
+    list_->AppendTextColumn("Widget", wxDATAVIEW_CELL_INERT, FromDIP(320), wxALIGN_LEFT);
+    list_->AppendTextColumn("Category", wxDATAVIEW_CELL_INERT, FromDIP(130), wxALIGN_LEFT);
+    list_->AppendTextColumn("ID", wxDATAVIEW_CELL_INERT, FromDIP(90), wxALIGN_LEFT);
+    list_->AppendTextColumn("Parameters", wxDATAVIEW_CELL_INERT, FromDIP(100), wxALIGN_RIGHT);
+    sizer->Add(list_, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
+    detail_ = new wxStaticText(this, wxID_ANY, wxEmptyString);
+    detail_->SetFont(theme::smallFont());
+    detail_->SetForegroundColour(theme::muted());
+    sizer->Add(detail_, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 8);
     auto* buttons = new wxStdDialogButtonSizer();
-    auto* yes = new wxButton(this, wxID_OK, "Yes");
-    yes->Disable(); // enabled once a type is picked in the groups
-    buttons->AddButton(yes);
+    // wxID_OK: the standard button sizer only lays out the standard identifiers,
+    // and the dialog closes itself when the button is pressed (it stays disabled
+    // until a type is selected)
+    ok_ = new wxButton(this, wxID_OK, "Create");
+    ok_->Disable();
+    buttons->AddButton(ok_);
     buttons->AddButton(new wxButton(this, wxID_CANCEL, "Cancel"));
     buttons->Realize();
-    sizer->Add(buttons, 0, wxALIGN_RIGHT | wxALL, 8);
+    sizer->Add(buttons, 0, wxEXPAND | wxALL, 8);
     SetSizer(sizer);
     CentreOnParent();
-    // picking a type selects it; "Yes" then confirms (a second click on a
-    // button confirms directly, like a double click)
-    scroll->Bind(wxEVT_BUTTON, [this, yes](wxCommandEvent& e) {
-        yes->Enable();
-        e.Skip();
-    }, wxID_ANY);
-    yes->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+    fillList();
+    category_->Bind(wxEVT_CHOICE, &WidgetChooserDialog::onCategory, this);
+    search_->Bind(wxEVT_TEXT, &WidgetChooserDialog::onSearch, this);
+    search_->Bind(wxEVT_SEARCHCTRL_CANCEL_BTN, [this](wxCommandEvent&) { search_->SetValue(wxEmptyString); });
+    list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) { onSelection(); });
+    list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent&) { onActivated(); });
+    ok_->SetDefault();
+    search_->SetFocus();
+    // J661_CHOOSER_SHOT=<file.png>: picture of the dialog for the automated checks
+    if (const char* shot = std::getenv("J661_CHOOSER_SHOT"); shot != nullptr) {
+        Bind(wxEVT_SHOW, [this, file = std::string(shot)](wxShowEvent& e) {
+            e.Skip();
+            auto* timer = new wxTimer(this);
+            Bind(wxEVT_TIMER, [this, file](wxTimerEvent&) {
+                wxImage picture = renderWindowOffScreen(this);
+                if (picture.IsOk()) picture.SaveFile(wxString::FromUTF8(file), wxBITMAP_TYPE_PNG);
+                EndModal(wxID_CANCEL);
+            });
+            timer->StartOnce(800);
+        });
+    }
+}
+
+WidgetChooserDialog::~WidgetChooserDialog() = default;
+
+void WidgetChooserDialog::fillList()
+{
+    list_->DeleteAllItems();
+    rows_.clear();
+    const wxString needle = search_->GetValue().Upper();
+    const int category = category_->GetSelection();
+    for (const catalog::WidgetCategory group : kCategories) {
+        if (category > 0 && group != kCategories[static_cast<std::size_t>(category - 1)]) continue;
+        for (const std::string& type : catalog_.widgetTypes(group)) {
+            const catalog::WidgetDef* def = catalog_.find(type);
+            if (def == nullptr) continue;
+            if (!needle.empty() && !wxString::FromUTF8(type).Upper().Contains(needle)) continue;
+            rows_.push_back(def);
+            wxVector<wxVariant> row;
+            row.push_back(wxVariant(wxString::FromUTF8(type)));
+            row.push_back(wxVariant(categoryName(def->category)));
+            row.push_back(wxVariant(hexId(def->hexId)));
+            row.push_back(wxVariant(wxString::Format("%u", static_cast<unsigned>(def->paramCount))));
+            list_->AppendItem(row, static_cast<wxUIntPtr>(rows_.size() - 1));
+        }
+    }
+    if (!rows_.empty()) list_->SelectRow(0);
+    onSelection();
+}
+
+void WidgetChooserDialog::onSelection()
+{
+    const int row = list_->GetSelectedRow();
+    if (row < 0 || row >= static_cast<int>(rows_.size())) {
+        chosen_.clear();
+        detail_->SetLabel(wxEmptyString);
+        ok_->Disable();
+        return;
+    }
+    const catalog::WidgetDef& def = *rows_[static_cast<std::size_t>(row)];
+    chosen_ = def.arincId;
+    detail_->SetLabel(wxString::FromUTF8(std::string(def.arincId) + "   ") + hexId(def.hexId) +
+                      wxString::FromUTF8(std::string("   ") + (def.container ? "container, " : "") +
+                                         std::to_string(def.paramCount) + " parameters, " + std::to_string(def.messageCount) +
+                                         " run-time messages"));
+    ok_->Enable();
+}
+
+void WidgetChooserDialog::onActivated()
+{
+    if (chosen_.empty()) return;
+    EndModal(wxID_OK);
+}
+
+void WidgetChooserDialog::onSearch(wxCommandEvent& event)
+{
+    event.Skip();
+    fillList();
+}
+
+void WidgetChooserDialog::onCategory(wxCommandEvent&)
+{
+    fillList();
 }
 
 } // namespace arinc661::wxui

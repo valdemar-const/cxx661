@@ -140,11 +140,13 @@ private:
     std::vector<WidgetId> pressed_;
 };
 
-/// Finds the deepest visible, enabled widget of the layer under a point
-/// (layer units). Containers are returned when no interactive child is hit;
-/// nullptr outside every widget.
-[[nodiscard]] ARINC661_CORE_API Widget* hitTest(Layer& layer, double x, double y);
-[[nodiscard]] const Widget* hitTest(const Layer& layer, double x, double y);
+/// Finds the deepest visible widget of the layer under a point, drawn on
+/// top (children win over their container; the last widgets of the layer
+/// over the first ones). Disabled widgets are skipped unless
+/// `requireEnabled` is false (the editor picks them too). nullptr outside
+/// every widget.
+[[nodiscard]] ARINC661_CORE_API Widget* hitTest(Layer& layer, double x, double y, bool requireEnabled = true);
+[[nodiscard]] const Widget* hitTest(const Layer& layer, double x, double y, bool requireEnabled = true);
 
 /// Whether the widget occupies the point (layer units).
 [[nodiscard]] ARINC661_CORE_API bool contains(const Widget& widget, double x, double y);

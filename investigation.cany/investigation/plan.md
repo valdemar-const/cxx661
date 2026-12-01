@@ -1,8 +1,8 @@
 # Plan
 
-1. [done] Reading the original toolkit: structure, docs, configs, samples — Sources read with the person's permission
-2. [done] Bringing the ARINC 661 specification into the project — ARINC 661 Part 1 Supplement 8 and ARINC 661-5 PDFs are in app/docs
-3. [done] Comparing the C++ port with the original and listing the gaps — Widget catalogue regenerated from the reference definitions; protocol, loader and configuration follow the standard
-4. [done] Closing the gaps: config, Definition Files, protocol, widget set — Core 15 tests, network 2 tests, renderer with the real widget set, .properties configuration
-5. [done] Aligning the three windows with the original layout — Server console + display windows, client tree/message/element panels, editor tabs; grey Swing-like default look
-6. [done] Rebuilding with gcc-15, testing, screenshots and the rebuild check — ctest 2/2, cargo build, screenshots of the three programs (off-screen rendering), rebuild_check passed
+1. [done] Воспроизведение: запуск редактора как у пользователя и снимок реального экрана — Режим --screenshot рисует окно вне экрана и скрывал дефект
+2. [done] Поиск причины: почему центральная область (вкладки DF и канва) не показана — Диагностика GTK-дерева и сохранённой раскладки
+3. [done] Исправление: центральная панель получает имя, раскладка больше её не прячет — То же для клиента; иконки заголовков возвращаются после восстановления
+4. [done] «Reset layout» применяется сразу — Пользователь может сам вернуть нормальную раскладку
+5. [done] Проверка на реальном экране: новый DF, создание виджета, выход и повторный запуск — Предпросмотр DF виден во всех трёх программах
+6. [done] Самопроверка раскладки, тесты, снимки, сборка cargo и rebuild_check — ctest 2/2, cargo build, rebuild_check пройден

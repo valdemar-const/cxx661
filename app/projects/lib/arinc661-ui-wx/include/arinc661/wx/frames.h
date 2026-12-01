@@ -1,8 +1,8 @@
 // The main windows of the three programs: the CDS server (console with the
-// connection panel and the logger, plus one window per display), the UA test
-// client and the Definition File editor. They own the model and wire panels,
-// canvas and network together; all toolkit logic lives in the arinc661
-// libraries.
+// displays as dockable panes), the UA test client and the Definition File
+// editor. They own the model and wire panels, canvas and network together;
+// all toolkit logic lives in the arinc661 libraries. Every window is laid
+// out by wxAUI (dockable panes, tool bar, View menu, remembered layout).
 #pragma once
 
 #include <cstdint>
@@ -11,13 +11,12 @@
 #include <set>
 #include <vector>
 
-#include <wx/checkbox.h>
+#include <wx/aui/auibar.h>
+#include <wx/aui/auibook.h>
 #include <wx/choice.h>
-#include <wx/frame.h>
+#include <wx/combobox.h>
 #include <wx/spinctrl.h>
 #include <wx/stattext.h>
-#include <wx/textctrl.h>
-#include <wx/timer.h>
 
 #include "arinc661/core/config.h"
 #include "arinc661/core/model.h"
@@ -29,102 +28,48 @@
 #include "arinc661/wx/panels.h"
 #include "arinc661/wx/rasterizer.h"
 
-class wxButton;
-class wxNotebook;
-class wxSplitterWindow;
+class wxMenu;
 class wxStatusBar;
 
 namespace arinc661::wxui {
 
-/// Base of the three main windows: command line handling (including the
-/// screenshot option used by automated checks) and the About box.
-class ARINC661_UI_WX_API FrameBase : public wxFrame {
-public:
-    FrameBase(const StartupOptions& startup);
-    ~FrameBase() override;
+// ---------------------------------------------------------------------------
+// the CDS server
+// ---------------------------------------------------------------------------
 
-    /// Step 1: creates the native window (children can be added afterwards).
-    bool createWindow(const wxString& title, const wxSize& size = wxSize(1280, 800),
-                      long style = wxDEFAULT_FRAME_STYLE, const wxPoint& position = wxDefaultPosition);
-    /// Step 2: shows the window; in screenshot mode without taking focus and
-    /// (on Windows) behind the other windows.
-    bool show();
-    /// The canvas of the window, drawn into the picture (nullptr: none).
-    void setCanvas(LayerCanvas* canvas) { canvas_ = canvas; }
-    [[nodiscard]] LayerCanvas* screenshotCanvas() const { return canvas_; }
-    /// Starts the screenshot countdown of the program (done by the main
-    /// window once every window is shown).
-    void armScreenshot();
-    /// Picture of every window of the program, as a PNG file.
-    static bool saveAllWindowsPicture(const std::filesystem::path& file);
-    void onAbout(wxCommandEvent&);
-    // in screenshot mode the window never asks for the focus
-    bool AcceptsFocus() const override { return !startup_.screenshotMode(); }
-    bool AcceptsFocusFromKeyboard() const override { return !startup_.screenshotMode(); }
-
-    [[nodiscard]] const StartupOptions& startup() const { return startup_; }
-    /// Text of the About box: "<program> version <version>\nbuilding date: <date>".
-    static wxString aboutText(const wxString& program);
-
-private:
-    void onScreenshotTick(wxTimerEvent&);
-    void takeScreenshot();
-
-    StartupOptions startup_;
-    LayerCanvas* canvas_{nullptr};
-    wxTimer screenshotTimer_;
-    int ticks_{0};
-    bool screenshotDone_{false};
-};
-
-/// One display of the cockpit configuration: a black window titled with the
-/// display name, sized like the display (10000 units = 100 mm = 378 pixels),
-/// showing the layers of its default layout.
-class ARINC661_UI_WX_API DisplayFrame final : public FrameBase {
-public:
-    DisplayFrame(const std::string& name, const StartupOptions& startup);
-    ~DisplayFrame() override;
-
-    bool create(CdsDefinition& def, CdsRuntime& runtime, render::TextRasterizer& text, render::ImageLoader& images,
-                const Color& background);
-    /// Places the layers of a window of the display (units of the configuration).
-    void addLayer(const Layer& layer, int x, int y, int width, int height, double pixelsPerUnit);
-    void finishLayout(int width, int height, double pixelsPerUnit);
-    LayerCanvas& canvas() { return *canvasOwned_; }
-
-private:
-    std::string name_;
-    LayerCanvas* canvasOwned_{nullptr}; // owned by the window hierarchy
-    std::vector<CanvasLayer> layers_;
-};
-
-/// The console of the CDS server ("ARINC 661 Server"): menu bar, the
-/// connection panel (Disconnect / Connect toggle, choice of the UI) and the
-/// logger area; the displays open in their own windows.
-class ARINC661_UI_WX_API ServerFrame final : public FrameBase {
+/// The console of the CDS server ("ARINC 661 Server"): a tool bar with the
+/// start/stop toggle and the look and feel choice, one dockable pane per
+/// display of the cockpit configuration (floatable to another monitor),
+/// the server log and a status bar with the connection state.
+class ARINC661_UI_WX_API ServerFrame final : public AuiFrame {
 public:
     ServerFrame(const ServerConfig& config, const std::filesystem::path& configFile, const StartupOptions& startup);
     ~ServerFrame() override;
 
     bool create();
-    /// Reloads the Definition Files of the configuration.
-    void reloadDefinition();
 
 private:
-    void buildMenu();
-    void buildContent();
+    void buildMenus();
+    void buildToolBar();
+    void buildPanes();
+    /// Reads the configuration: definition files, runtime and displays.
+    void loadDefinition();
     void openDisplays();
     void closeDisplays();
     void startTransport();
     void stopTransport();
-    void onToggleConnect(wxCommandEvent&);
+    void updateConnectionUi();
+    void onToggleConnect();
     void onMessageFromNetwork(const std::vector<std::byte>& message, const net::Peer& from);
     void onNetworkState(bool running, const std::string& detail);
     void sendNotifications();
     void onTrace(std::size_t from);
-    void onOpenConfig();
-    void onClose(wxCloseEvent&);
     void onPerformanceOptions(wxCommandEvent&);
+    void onOpenConfiguration();
+    void onDisplayCursor(const Layer* layer, double x, double y);
+    void onLogAppend(LogLevel level);
+    void onClose(wxCloseEvent&) override;
+    [[nodiscard]] wxString settingsSection() const override { return "server"; }
 
     ServerConfig config_;
     std::filesystem::path configFile_;
@@ -134,38 +79,47 @@ private:
     TextRasterizerWx textRasterizer_;
     ImageLoaderWx imageLoader_;
     LogPanel* log_{nullptr};
-    wxButton* connectButton_{nullptr};
+    wxAuiToolBar* toolBar_{nullptr};
     wxChoice* uiChoice_{nullptr};
-    std::vector<DisplayFrame*> displays_; // owned by the window hierarchy
+    std::vector<LayerCanvas*> displays_; // owned by the pane hierarchy
     std::size_t traceSeen_{0};
     bool connected_{false};
 };
 
-/// The UA test tool ("ARINC 661 Client"): toolbar "Connexion" (Load,
-/// Connect), the tab "Tree" with the layer/widget tree, the message tree and
-/// the element panel, and the logger area.
-class ARINC661_UI_WX_API ClientFrame final : public FrameBase {
+// ---------------------------------------------------------------------------
+// the UA test client
+// ---------------------------------------------------------------------------
+
+/// The UA test tool ("ARINC 661 Client"): a tool bar with the Definition
+/// Files and the CDS endpoint, the tree of layers and widgets, the element
+/// under test, the outbox of queued messages and the communication log.
+class ARINC661_UI_WX_API ClientFrame final : public AuiFrame {
 public:
     ClientFrame(const ClientConfig& config, const std::filesystem::path& configFile, const StartupOptions& startup);
     ~ClientFrame() override;
 
     bool create();
-    /// Opens Definition Files (the "Load" action).
+    /// Opens Definition Files (the "Open" action).
     void loadFiles(const std::vector<std::filesystem::path>& files);
 
 private:
-    void buildMenu();
-    void buildToolbar(wxSizer* parent);
-    void buildContent();
+    void buildMenus();
+    void buildToolBar();
+    void buildPanes();
     void connect();
     void disconnect();
-    void onToggleConnect(wxCommandEvent&);
-    void onLoad(wxCommandEvent&);
+    void updateConnectionUi();
+    void updateStatus();
+    void onToggleConnect();
+    void onLoad();
+    void onEndpoint();
     void onNetworkState(bool running, const std::string& detail);
     void onMessageFromCds(const std::vector<std::byte>& message, const net::Peer& from);
     void onTreeSelection(const Layer* layer, const Widget* widget);
     void sendMessages(std::vector<PendingMessage> messages);
-    void onClose(wxCloseEvent&);
+    void onLogAppend(LogLevel level);
+    void onClose(wxCloseEvent&) override;
+    [[nodiscard]] wxString settingsSection() const override { return "client"; }
 
     ClientConfig config_;
     std::filesystem::path configFile_;
@@ -173,33 +127,46 @@ private:
     std::unique_ptr<net::Transport> transport_;
     LogPanel* log_{nullptr};
     WidgetTreePanel* tree_{nullptr};
-    MessagePanel* messages_{nullptr};
     ElementPanel* element_{nullptr};
-    wxButton* loadButton_{nullptr};
-    wxButton* connectButton_{nullptr};
+    OutboxPanel* outbox_{nullptr};
+    wxAuiToolBar* toolBar_{nullptr};
+    wxComboBox* endpoint_{nullptr};
     const Layer* selectedLayer_{nullptr};
     const Widget* selectedWidget_{nullptr};
     bool connected_{false};
 };
 
-/// One opened Definition File of the editor: the tree, the property table
-/// and the graphical panel.
+// ---------------------------------------------------------------------------
+// the Definition File editor
+// ---------------------------------------------------------------------------
+
+/// One opened Definition File of the editor: a tab with the canvas of one
+/// of its layers, and the undo/redo stacks (snapshots of a layer).
 struct EditorTab {
-    wxNotebook* notebook{nullptr};
-    wxWindow* page{nullptr};
-    wxSplitterWindow* splitter{nullptr};
-    WidgetTreePanel* tree{nullptr};
-    PropertyPanel* properties{nullptr};
+    /// A layer as it was before a change.
+    struct Snapshot {
+        LayerId layer{0};
+        Layer content;
+        WidgetId selected{0}; // selected widget at the time of the snapshot
+    };
+
+    wxWindow* page{nullptr};       // the notebook page (info strip + canvas)
+    wxStaticText* info{nullptr};   // "Layer ... 10000 x 10000"
     LayerCanvas* canvas{nullptr};
-    wxChoice* uiChoice{nullptr};
     std::filesystem::path file;
-    std::string name;   // DF name ("Default" for a new file)
-    std::set<LayerId> layerIds; // the layers of this Definition File
+    std::string name;              // DF name ("Default" for a new file)
+    std::set<LayerId> layerIds;    // the layers of this Definition File
+    LayerId shownLayer{0};         // the layer drawn in the canvas
     bool modified{false};
+    std::vector<Snapshot> undo;
+    std::vector<Snapshot> redo;
 };
 
-/// The Definition File editor ("ARINC 661 Editor").
-class ARINC661_UI_WX_API EditorFrame final : public FrameBase {
+/// The Definition File editor ("ARINC 661 Editor"): a tool bar (files, undo,
+/// grid, zoom, snapshot, run), dockable panes for the widget tree (with its
+/// filter) and the properties, a tab per Definition File with the canvas of
+/// one of its layers, the output table and a status bar (cursor, zoom).
+class ARINC661_UI_WX_API EditorFrame final : public AuiFrame {
 public:
     EditorFrame(const EditorConfig& config, const StartupOptions& startup);
     ~EditorFrame() override;
@@ -211,38 +178,85 @@ public:
     void newDefinition();
 
 private:
-    void buildMenu();
-    void buildToolbar();
-    void buildContent();
-    EditorTab* currentTab();
+    void buildMenus();
+    void buildToolBar();
+    void buildPanes();
+    /// The view options (grid, zoom) and the end of the View menu, once the panes are listed.
+    void finishMenus();
+    void loadRecent();
+    void saveRecent();
+
+    EditorTab* currentTab() const;
+    EditorTab* tabForPage(wxWindow* page) const;
     EditorTab* addTab(const std::filesystem::path& file, const std::string& name, bool modified);
-    void closeTab(std::size_t index);
+    /// Closes a document (asks to save when `askToSave`); false when cancelled.
+    bool closeTab(EditorTab& tab, bool askToSave);
+    /// After the page of a document disappeared: forget it, show the welcome page if none is left.
+    void afterTabClosed(EditorTab* tab);
+    void detachTab(EditorTab& tab);
+    void activateTab(EditorTab* tab);
+    void updateTabTitle(EditorTab& tab);
+    void updateWindowTitle();
+    void showWelcome(bool show);
+
     bool save(EditorTab& tab, bool saveAs);
     bool saveSnapshot(EditorTab& tab);
     void markModified(EditorTab& tab, bool modified);
     void refreshTree(EditorTab& tab);
-    void onTreeSelection(EditorTab& tab, const Layer* layer, const Widget* widget);
-    void onContextMenu(EditorTab& tab, Layer* layer, Widget* widget, wxPoint point);
-    void onRootContextMenu(EditorTab& tab, wxPoint point);
+    void showLayer(EditorTab& tab, const Layer& layer);
+    void updateInfo(EditorTab& tab);
+    void pushUndo(EditorTab& tab, const Layer& layer);
+    void undo(EditorTab& tab);
+    void redo(EditorTab& tab);
+    void updateUndoTools();
+
+    void onTreeSelection(const Layer* layer, const Widget* widget);
+    void onWidgetClicked(EditorTab& tab, const Layer* layer, const Widget* widget);
+    void onContextMenu(EditorTab& tab, Layer* layer, Widget* widget, const wxPoint& screenPoint);
+    void onRootContextMenu(const wxPoint& screenPoint);
     void addLayer(EditorTab& tab);
     /// `where`: 0 under, 1 before, 2 after, 3 delete the sibling.
     void addWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where);
+    /// Creates a widget of a given type (what the chooser returns).
+    void createWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where,
+                      const std::string& type);
+    /// J661_SMOKE=edit: the editing paths without a user.
+    void smokeEdit();
+    /// J661_SMOKE=layout: the saved layout must show every pane again.
+    void smokeLayout();
     void deleteWidget(EditorTab& tab, Layer& layer, Widget& widget);
+    void deleteLayer(EditorTab& tab, Layer& layer);
+    void deleteSelection();
     void onPropertyEdited(EditorTab& tab, const Widget* widget, const std::string& name, const std::string& rawText);
-    void setStatusBar(const wxString& text);
+    void onDragStarted(EditorTab& tab, Layer& layer, Widget& widget);
+    void onDragged(EditorTab& tab, Layer& layer, Widget& widget, std::int64_t x, std::int64_t y);
+    void setGrid(bool shown);
+    void setSnap(bool snap);
+    void setZoom(double factor);
+    void onZoomChoice(wxCommandEvent&);
+    void updateZoomChoice();
+    void onCursorMoved(const Layer* layer, double x, double y);
+    void onLogAppend(LogLevel level);
     void onRunServer(wxCommandEvent&);
     void onOpenClient(wxCommandEvent&);
-    void onClose(wxCloseEvent&);
+    void onSpecification(wxCommandEvent&);
+    void onClose(wxCloseEvent&) override;
+    [[nodiscard]] wxString settingsSection() const override { return "editor"; }
 
     EditorConfig config_;
     CdsDefinition definition_;
     TextRasterizerWx textRasterizer_;
     ImageLoaderWx imageLoader_;
     LogPanel* log_{nullptr};
-    wxNotebook* notebook_{nullptr};
-    wxChoice* uiChoice_{nullptr};
-    wxStatusBar* status_{nullptr};
-    std::vector<EditorTab> tabs_;
+    WidgetTreePanel* tree_{nullptr};
+    PropertyPanel* properties_{nullptr};
+    wxAuiNotebook* notebook_{nullptr};
+    wxPanel* welcome_{nullptr};
+    wxAuiToolBar* toolBar_{nullptr};
+    wxComboBox* zoomChoice_{nullptr};
+    wxMenu* recentMenu_{nullptr};
+    std::vector<std::unique_ptr<EditorTab>> tabs_;
+    std::vector<std::filesystem::path> recentFiles_;
     bool snapToGrid_{false};
     bool showGrid_{false};
 };

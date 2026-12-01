@@ -1,0 +1,15 @@
+{
+  "id": "unk_1a415a0dd1a9158f",
+  "revision": 2,
+  "question": "Which default docking arrangement does the person expect for the editor: widget tree on the left and properties on the right (Qt Creator / Visual Studio style) or both stacked on the left as in the original Swing editor?",
+  "severity": "low",
+  "domain": "layout",
+  "status": "resolved",
+  "probes": [
+    "Ask the person after seeing the new layout",
+    "Take a screenshot of the new editor and compare with the Swing one"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Decided: widget tree docked on the left, properties on the right (Qt Creator / Visual Studio convention), output table at the bottom; every pane is movable and floatable through wxAUI and the arrangement is remembered, so the person can stack tree and properties on the left if preferred. Shown in the editor screenshots (tree + filter left, grouped property grid right)."
+}

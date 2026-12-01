@@ -1,0 +1,15 @@
+{
+  "id": "unk_ef2dd19c4ea66dda",
+  "revision": 2,
+  "question": "Should the server displays stay separate windows (windowManager=windows) or become dockable panes of the server console (floatable by the user through wxAUI)?",
+  "severity": "medium",
+  "domain": "layout",
+  "status": "resolved",
+  "probes": [
+    "Ask the person whether they drag displays to other monitors",
+    "Read the reference server.windows semantics for multi-monitor use"
+  ],
+  "evidence_for": [],
+  "evidence_against": [],
+  "resolution": "Decided: each display of server.windows is a dockable centre pane of the console (caption 'Display: <name>', sized by the pane, the layout of the cockpit configuration scaled to fit); the pane can be floated to another monitor by dragging it out, which keeps the original windowManager=windows use possible while one window holds everything. The person can ask for separate top-level windows again."
+}

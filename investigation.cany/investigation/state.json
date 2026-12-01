@@ -1,59 +1,67 @@
 {
-  "revision": 14,
+  "revision": 25,
   "brief": {
-    "question": "Port of the person's own open-source ARINC 661 toolkit (j661fx 1.8.3b4: CDS server, UA test client, DF editor) as a C++23/C17 monorepo with wxWidgets 3.3.4, OpenGL 3.3 core via reentrant glad (MX), cpm/CMake and gcc-15, cross-platform (Linux + Win32). A first clean-room version exists in app/; this turn aligns it with the now-authorized original sources and adds the ARINC 661 specification PDFs.",
-    "purpose": "own_or_authorized: the person owns/uses the open-source project and on 2026-11-30 explicitly allowed studying the original sources and documentation ('это не проприетарное ПО, полный исходный код открыт... Ты можешь свободно изучать оригинальный исходный код проекта и документацию. Всё, что есть в директории j661fx') and asked to copy the ARINC 661 PDFs from ~/workspace/sukhoi/skif/skif-arinc-661 into the project as a trusted source.",
+    "question": "The person does not see the preview of the Definition File they create in the editor: find why the centre of the editor window (tabs and canvas) stays blank and fix it.",
+    "purpose": "After the wxAUI refresh the editor lost its DF preview on the person's machine (second launch onwards); the screenshot checks never showed it because they draw the window off screen and skip the saved layout.",
     "targets": [
-      "~/toolchains/j661fx/1.8.3b4 (sources: j661, freewindowing, wiki) - readable with the person's permission",
-      "~/toolchains/j661fx/bin/distrib (binary distribution 1.8.1b2: config, sampleFiles, jars) - readable",
-      "~/toolchains/j661fx/docs (javadoc) - readable",
-      "~/workspace/sukhoi/skif/skif-arinc-661 (ARINC 661 spec + docs site) - copy PDFs into app/",
-      "~/.local/bin/j661-server, j661-client, j661-editor (launch shims)",
-      "~/toolchains/gcc-15.1.0-x86_64, cpm pantry"
+      "app/projects/lib/arinc661-ui-wx (AuiFrame layout restore, editor/client centre panes)",
+      "~/.config/j661.conf (saved layouts of the person, read-only evidence)",
+      "wxWidgets 3.3.4 framemanager.cpp (LoadPerspective, SafeSet)"
     ],
     "constraints": [
-      "Only write inside app/; everything else in the workspace and the originals are read-only",
-      "Use exactly the requested stack: C++23/C17, gcc-15, cpm, CMake (root CMakeLists includes build/cmake/main.cmake), wxWidgets 3.3.4, glad MX (gl:core=3.3), Boost, tomlplusplus, pugixml; GUI-free business logic library",
-      "Original sources may be read and used as the reference (person's explicit permission); the port is new C++ code, not a copy of Java text",
-      "No dev servers; every executable supports --screenshot <png> without taking focus",
-      "Build must keep working with cargo build (Craft Anything bridge) and rebuild_check"
+      "Only write inside app/; the person's ~/.config/j661.conf is read-only evidence (copies under a temporary XDG_CONFIG_HOME were used for the tests)",
+      "Keep wxWidgets 3.3.4 + wxAUI; no change to the business logic",
+      "Every executable keeps --screenshot; the Cargo bridge keeps building",
+      "Interactive checks must not disturb the person: short runs, killed afterwards"
     ],
-    "done_when": "app/ builds with gcc-15 via cpm/CMake; the C++ port reads the original .properties configs and DF XML files, speaks the original protocol layout, and the three programs (server, client, editor) follow the original's structure; ARINC 661 PDFs are inside app/; screenshots non-blank; rebuild_check passes what it can compare"
+    "done_when": "On the real screen (not only off screen) the editor shows the Welcome page and, after New Definition File, the layer canvas; this survives exit and restart with a saved layout, also with the layouts saved by the previous build; the client and the server show their centre panes too; J661_SMOKE=layout reports the round trip, a layout without the centre entry and the reset as shown."
   },
   "plan": [
     {
-      "title": "Reading the original toolkit: structure, docs, configs, samples",
+      "title": "Воспроизведение: запуск редактора как у пользователя и снимок реального экрана",
       "status": "done",
-      "why": "Sources read with the person's permission"
+      "why": "Режим --screenshot рисует окно вне экрана и скрывал дефект"
     },
     {
-      "title": "Bringing the ARINC 661 specification into the project",
+      "title": "Поиск причины: почему центральная область (вкладки DF и канва) не показана",
       "status": "done",
-      "why": "ARINC 661 Part 1 Supplement 8 and ARINC 661-5 PDFs are in app/docs"
+      "why": "Диагностика GTK-дерева и сохранённой раскладки"
     },
     {
-      "title": "Comparing the C++ port with the original and listing the gaps",
+      "title": "Исправление: центральная панель получает имя, раскладка больше её не прячет",
       "status": "done",
-      "why": "Widget catalogue regenerated from the reference definitions; protocol, loader and configuration follow the standard"
+      "why": "То же для клиента; иконки заголовков возвращаются после восстановления"
     },
     {
-      "title": "Closing the gaps: config, Definition Files, protocol, widget set",
+      "title": "«Reset layout» применяется сразу",
       "status": "done",
-      "why": "Core 15 tests, network 2 tests, renderer with the real widget set, .properties configuration"
+      "why": "Пользователь может сам вернуть нормальную раскладку"
     },
     {
-      "title": "Aligning the three windows with the original layout",
+      "title": "Проверка на реальном экране: новый DF, создание виджета, выход и повторный запуск",
       "status": "done",
-      "why": "Server console + display windows, client tree/message/element panels, editor tabs; grey Swing-like default look"
+      "why": "Предпросмотр DF виден во всех трёх программах"
     },
     {
-      "title": "Rebuilding with gcc-15, testing, screenshots and the rebuild check",
+      "title": "Самопроверка раскладки, тесты, снимки, сборка cargo и rebuild_check",
       "status": "done",
-      "why": "ctest 2/2, cargo build, screenshots of the three programs (off-screen rendering), rebuild_check passed"
+      "why": "ctest 2/2, cargo build, rebuild_check пройден"
     }
   ],
-  "hypotheses": [],
+  "hypotheses": [
+    {
+      "id": "hyp_1",
+      "claim": "The editor's DF preview is blank on the person's machine because the centre pane (the wxAuiNotebook) had an auto-generated random name; wxAuiManager::LoadPerspective first hides every pane and only re-shows those it finds by name in the saved layout, so from the second launch on the centre pane (and the client's element panel) stayed hidden. The --screenshot checks never saw it: they draw the window off screen and skip the saved layout.",
+      "prediction": "With the person's saved ~/.config/j661.conf the GTK widget tree shows the notebook vis=0 map=0 alloc=-1,-1 and the pane shown=0; with an empty config the same pane is shown=1; after naming the pane and guarding unknown panes the preview appears on the real screen with the stale config too.",
+      "status": "supported",
+      "supporting": [],
+      "contradicting": [],
+      "notes": [
+        "Observed 2026-12-01: dump of the GTK tree of the running editor (J661_GTK_DUMP) with the person's config: notebook wxPizza vis=0 map=0 alloc=-1,-1 1x1, pane shown=0 state=16642 (optionHidden); gdb: wxAuiManager::LoadPerspective called from AuiFrame::restorePerspective; with XDG_CONFIG_HOME on an empty dir: pane shown=1 rect=325,36 590x539. wxWidgets 3.3.4 framemanager.cpp LoadPerspective: 'p.Hide()' for all panes then SafeSet for the named ones; SafeSet also drops pane.icon. Fixed: addCentrePane(name) ('documents' editor, 'element' client), applyPerspective keeps the visibility of panes absent from the saved string and re-applies the caption icons, Reset layout applies at once. Verified on the real screen (ffmpeg x11grab + XTest clicks): Welcome page, New DF -> layer canvas, New widget -> panel drawn, exit -> restart with the saved layout; client and server centre panes too; J661_SMOKE=layout reports round trip=true, without an entry=true, after a reset=true."
+      ]
+    }
+  ],
   "findings": [],
-  "handoff": "DONE (turn 3, 2026-11-30 ~20:55 MSK). app/ = C++23/C17 monorepo built with gcc-15 (preset gcc-15; bridge: cargo build -> out/default/bin, src/main.rs runs j661-server). Structure unchanged: CMakeLists.txt -> build/cmake/main.cmake -> bootstrap.cmake; projects/lib/{arinc661-core, arinc661-net, arinc661-gl (glad MX), arinc661-render, arinc661-ui-wx}; projects/bin/{j661-server, j661-client, j661-editor}. This turn: (1) core finished by the previous turn was repaired (reply only carries error blocks, booleans are enumerated uchars, Fr180 angles parse as decimals, picture/symbol references by name, ButtonState/LabelString names), 15 core tests + 2 net tests pass; (2) renderer rewritten for the real widget set (PANEL, TABBED_PANEL_GROUP, BASIC_CONTAINER, SCROLL_PANEL, MUTUALLY_EXCLUSIVE/ROTATION/TRANSLATION/MASK/BLINKING containers, PUSH/TOGGLE/MULTI_STATE/PICTURE buttons, CHECK_BUTTON (radio look in RADIO_BOX), SLIDER, EDIT_BOX_*, COMBO_BOX*, SCROLL_LIST, POP_UP_MENU(_BUTTON), LABEL(_COMPLEX), NUMERIC_READOUT, PICTURE, SYMBOL (all A661_SYMBOL_DEFN_* commands incl. nested refs), GP_LINE/LINE_POLAR/RECTANGLE/TRIANGLE/ARC_CIRCLE/ARC_ELLIPSE/CROWN/POLYLINE), light grey Swing-like default palette, lines >= 1.5 px, arc width fixed; (3) wx layer rewritten to the ORIGINAL layouts (helper report): server = console 'ARINC 661 Server' (Tools > Performance Options, Help > About, Disconnect/Connect + UI combo, logger 'SERVER: ...') + one window per display (378 px per 10000 units, black) ; client = 'Connexion' row (Load, Connect/Disconnect), tab 'Tree' (tree root 'Layers', MessagePanel with Remove/Clear/Send, ElementPanel: type+ID, Messages/Requests list, Property|Value table, Add), logger; editor 800x700 = File/Editor/Runtime/Help menus, File+Editor toolbars, DF tabs (UI combo, tree | Property|Value table, graphical panel with zoom/grid), logger + status bar, 'Choose Widget' dialog grouped container/graphic/interactive/map/misc, context menus (Create Layer, Create Before/After/Under, Delete), Save As XML, Save Snapshot, Runtime > Create Server / Open Client (spawns j661-server/j661-client next to the exe). (4) Screenshots: the X session was LOCKED, so screen reads gave the wallpaper; now app_support.cpp + offscreen_capture.cpp render widgets off screen (GTK gtk_widget_draw into cairo; MSW PrintWindow; fallback screen blit), GL canvases from their FBO, windows composed in a row; windows get wxSTAY_ON_TOP off Windows in screenshot mode (no longer needed for the picture). GTK3 is found with pkg-config in arinc661-ui-wx (PkgConfig::GTK3). (5) app/config = reference arincWindowClient1/2.properties, DefGraphics/DefPictures/LookAndFeel.xml + pictures; app/sampleFiles = reference *.xml (69 files); app/docs = ARINC_661P1-8.pdf, ARINC_661-5.pdf (copied from ~/workspace/sukhoi/skif/skif-arinc-661/docs/assets). The old TOML configs/examples were removed. README rewritten. Verified: ctest 15/15 + 2/2, cargo build, screenshots server/client/editor/editor-df in app/shots, rebuild_check passed (build + app-screenshot 878x378). Traps: never pkill -f a pattern that matches your own shell (it killed the shell once); include GTK headers OUTSIDE any namespace; wx splitter: SplitHorizontally = top/bottom; wxTR root is shown; don't read the screen for screenshots. Open: Look and Feel styles (unk_300a9a920a238204), missing editor/client menu items (unk_127e12c70fef4278).",
-  "updated": "2026-11-30T17:57:42Z"
+  "handoff": "DONE (turn 5, 2026-12-01 ~11:40 MSK). Report 'В редакторе я не наблюдаю предпросмотра создаваемого DF' solved: the centre pane of the editor (wxAuiNotebook 'documents') and of the client (ElementPanel 'element') had random auto-generated names; wxAuiManager::LoadPerspective (wx 3.3.4) hides every pane first and re-shows only the ones named in the saved layout (~/.config/j661.conf on Linux), so from the second launch on the centre pane (tabs + GL canvas) stayed hidden; SafeSet also drops pane.icon (caption icons vanished after a restore). The --screenshot checks never saw it: captureWindow renders the window off screen (gtk_widget_draw) and restorePerspective() is skipped in screenshot mode. Fix (app/projects/lib/arinc661-ui-wx): AuiFrame::addCentrePane(window, name) (stable names), AuiFrame::applyPerspective(saved) = LoadPerspective + panes absent from the saved string keep their visibility + icons_ (every pane with an icon, displays too) re-applied, resetPerspective applies defaultPerspective_ (captured in show() after the first Update) at once and never touches the settings in screenshot mode. Diagnostics kept: J661_GTK_DUMP=<file> writes the GTK widget tree, the perspective and the pane states 2 s after show; J661_SMOKE=layout (editor) checks round trip / layout without the centre entry / reset and logs 'layout restored: ... =true' (regression guard). Verified on the REAL screen (ffmpeg x11grab + a tiny XTest helper in the temp dir, the person's stale j661.conf copied under XDG_CONFIG_HOME): Welcome page, New Definition File -> layer canvas with 'Default *' tab, right-click layer -> New widget -> chooser -> panel drawn with highlight, Ctrl+Q -> restart with the saved layout still shows it; client element panel and server display too; ctest 2/2, cargo build, rebuild_check passed (build + app-screenshot 1200x760). Traps: --screenshot mode hides layout-restore bugs, verify interactive changes with real screen grabs; closing a modified DF asks to save (Ctrl+Q then leaves a modal dialog); the person's second monitor is 2560..4480 x 1440 (window opens at ~2880,119). Open: Look and Feel styles (unk_300a9a920a238204), the remaining original menu items.",
+  "updated": "2026-12-01T08:38:33Z"
 }

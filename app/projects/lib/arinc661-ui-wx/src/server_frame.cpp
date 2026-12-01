@@ -1,13 +1,17 @@
 #include "arinc661/wx/frames.h"
 
 #include <wx/checkbox.h>
+#include <wx/config.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
+#include <wx/filedlg.h>
 #include <wx/menu.h>
+#include <wx/msgdlg.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 
 #include "arinc661/core/logging.h"
+#include "arinc661/wx/icons.h"
 
 namespace arinc661::wxui {
 
@@ -17,65 +21,32 @@ enum {
     ID_CONNECT = wxID_HIGHEST + 1,
     ID_UI,
     ID_PERFORMANCE,
+    ID_OPEN_CONFIG,
+    ID_SAVE_PICTURE,
+    ID_CLEAR_LOG,
     ID_ABOUT,
 };
 
-/// Pixels per ARINC 661 unit of the displays: 10000 units = 100 mm = 378 px at 96 dpi.
-constexpr double kPixelsPerUnit = 378.0 / 10000.0;
+/// Reference size of a display pane: 10000 units = 100 mm = 378 px at 96 dpi.
+constexpr int kDisplayPixels = 378;
 
 std::shared_ptr<spdlog::logger> logger()
 {
     return log::get(log::server);
 }
 
+/// "udp://0.0.0.0:8080 -> 127.0.0.1:8081": where the CDS listens and where it answers.
+wxString endpointText(const NetworkConfig& network)
+{
+    return wxString::Format("%s://%s:%u  ->  %s:%u", wxString::FromUTF8(toString(network.protocol)),
+                            wxString::FromUTF8(network.host), static_cast<unsigned>(network.inputPort),
+                            wxString::FromUTF8(network.host), static_cast<unsigned>(network.outputPort));
+}
+
 } // namespace
 
-// ---------------------------------------------------------------------------
-// DisplayFrame
-// ---------------------------------------------------------------------------
-
-DisplayFrame::DisplayFrame(const std::string& name, const StartupOptions& startup)
-    : FrameBase(startup), name_(name)
-{
-}
-
-DisplayFrame::~DisplayFrame() = default;
-
-bool DisplayFrame::create(CdsDefinition& def, CdsRuntime& runtime, render::TextRasterizer& text,
-                          render::ImageLoader& images, const Color& background)
-{
-    const long style = wxDEFAULT_FRAME_STYLE & ~wxRESIZE_BORDER & ~wxMAXIMIZE_BOX;
-    if (!createWindow(wxString::FromUTF8(name_), wxSize(378, 378), style)) return false;
-    canvasOwned_ = new LayerCanvas(this, def, &runtime, text, images, background);
-    setCanvas(canvasOwned_);
-    auto* sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(canvasOwned_, 1, wxEXPAND);
-    SetSizer(sizer);
-    return true;
-}
-
-void DisplayFrame::addLayer(const Layer& layer, int x, int y, int width, int height, double pixelsPerUnit)
-{
-    layers_.push_back(CanvasLayer{&layer, static_cast<int>(x * pixelsPerUnit), static_cast<int>(y * pixelsPerUnit),
-                                  static_cast<int>(width * pixelsPerUnit), static_cast<int>(height * pixelsPerUnit)});
-}
-
-void DisplayFrame::finishLayout(int width, int height, double pixelsPerUnit)
-{
-    const int w = std::max(static_cast<int>(width * pixelsPerUnit), 200);
-    const int h = std::max(static_cast<int>(height * pixelsPerUnit), 200);
-    SetClientSize(w, h);
-    canvasOwned_->SetMinSize(wxSize(w, h));
-    canvasOwned_->setLayers(layers_);
-}
-
-// ---------------------------------------------------------------------------
-// ServerFrame
-// ---------------------------------------------------------------------------
-
-ServerFrame::ServerFrame(const ServerConfig& config, const std::filesystem::path& configFile,
-                         const StartupOptions& startup)
-    : FrameBase(startup), config_(config), configFile_(configFile)
+ServerFrame::ServerFrame(const ServerConfig& config, const std::filesystem::path& configFile, const StartupOptions& startup)
+    : AuiFrame(startup), config_(config), configFile_(configFile)
 {
 }
 
@@ -86,25 +57,20 @@ ServerFrame::~ServerFrame()
 
 bool ServerFrame::create()
 {
-    if (!createWindow("ARINC 661 Server", wxSize(480, 320))) return false;
-    definition_.catalog = &WidgetCatalog::forSupplement(config_.common.supplement);
-    definition_.supplement = config_.common.supplement;
-    ConfigResult result;
-    config::loadDefinition(config_.common, config_.definitionFiles, definition_, result);
-    for (const auto& error : result.errors) log::get(log::server)->error("{}", error);
-    for (const auto& warning : result.warnings) log::get(log::server)->warn("{}", warning);
-    definition_.background = config_.background;
-    RuntimeOptions options;
-    options.bigEndian = config_.network.bigEndian;
-    options.autoVisible = config_.autoVisible;
-    runtime_ = std::make_unique<CdsRuntime>(definition_, options);
-    runtime_->onNotification = [this] { sendNotifications(); };
-    runtime_->onChanged = [this] {
-        for (auto& display : displays_) display->canvas().requestRefresh();
-    };
-    buildMenu();
-    buildContent();
-    openDisplays();
+    if (!createWindow("ARINC 661 Server", wxSize(FromDIP(1200), FromDIP(760)))) return false;
+    createStatusBar({"Configuration: arincWindowClient1.properties", "Listening on udp://127.0.0.1:8080", "1 display",
+                      "12 layers"});
+    buildMenus();
+    // the log pane comes first: the configuration loads into it
+    log_ = new LogPanel(this);
+    log_->setMaximumLines(config_.logMaximumLines);
+    log_->attachLogging();
+    log_->onAppend = [this](LogLevel level) { onLogAppend(level); };
+    addPane(log_, wxAuiPaneInfo().Bottom().Layer(0).MinSize(-1, 120).BestSize(-1, 180), "output", "Server log",
+            icons::console());
+    finishPanes();
+    buildToolBar();
+    loadDefinition();
     Bind(wxEVT_CLOSE_WINDOW, &ServerFrame::onClose, this);
     // server.autoConnect (default true): the UAs can send as soon as the window is up
     startTransport();
@@ -113,125 +79,211 @@ bool ServerFrame::create()
     return true;
 }
 
-void ServerFrame::buildMenu()
+void ServerFrame::buildMenus()
 {
-    wxMenuBar* bar = new wxMenuBar();
-    wxMenu* tools = new wxMenu();
-    tools->Append(ID_PERFORMANCE, "Performance Options");
-    bar->Append(tools, "Tools");
-    wxMenu* help = new wxMenu();
-    help->Append(ID_ABOUT, "About");
-    bar->Append(help, "Help");
-    SetMenuBar(bar);
+    wxMenu* file = addMenu("&File");
+    addMenuItem(file, ID_OPEN_CONFIG, "&Open configuration...", "Load another .properties configuration", icons::fileOpen());
+    addMenuItem(file, ID_SAVE_PICTURE, "Save &picture...", "Save a picture of the window as a PNG image", icons::snapshot());
+    file->AppendSeparator();
+    addMenuItem(file, wxID_EXIT, "E&xit\tCtrl+Q", "Close the server", icons::close());
+
+    viewMenu(); // the server log pane is listed in it
+
+    wxMenu* tools = addMenu("&Tools");
+    addMenuItem(tools, ID_PERFORMANCE, "&Performance...", "Performance options", icons::settings());
+    addMenuItem(tools, ID_CLEAR_LOG, "&Clear log\tCtrl+L", "Remove every line of the server log", icons::erase());
+
+    wxMenu* help = addMenu("&Help");
+    addMenuItem(help, ID_ABOUT, "&About ARINC 661 Server", "About the program", icons::info());
+
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { onOpenConfiguration(); }, ID_OPEN_CONFIG);
+    Bind(wxEVT_MENU, &AuiFrame::onSavePicture, this, ID_SAVE_PICTURE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(true); }, wxID_EXIT);
     Bind(wxEVT_MENU, &ServerFrame::onPerformanceOptions, this, ID_PERFORMANCE);
-    Bind(wxEVT_MENU, &FrameBase::onAbout, this, ID_ABOUT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { log_->clear(); }, ID_CLEAR_LOG);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { showAbout(this, "ARINC 661 Server"); }, ID_ABOUT);
 }
 
-void ServerFrame::buildContent()
+void ServerFrame::buildToolBar()
 {
-    auto* sizer = new wxBoxSizer(wxVERTICAL);
-    if (config_.menus) {
-        auto* connection = new wxBoxSizer(wxHORIZONTAL);
-        connection->Add(20, 20);
-        connectButton_ = new wxButton(this, ID_CONNECT, "Disconnect");
-        connectButton_->Bind(wxEVT_BUTTON, &ServerFrame::onToggleConnect, this);
-        connection->Add(connectButton_, 0, wxALIGN_CENTER_VERTICAL);
-        connection->Add(20, 20);
-        if (config_.uiCombo) {
-            uiChoice_ = new wxChoice(this, ID_UI);
-            uiChoice_->Append("DEFAULT");
-            for (const auto& name : config_.common.uiNames) uiChoice_->Append(wxString::FromUTF8(name));
-            const int selected = uiChoice_->FindString(wxString::FromUTF8(config_.common.lookAndFeel));
-            uiChoice_->SetSelection(selected != wxNOT_FOUND ? selected : 0);
-            connection->Add(uiChoice_, 0, wxALIGN_CENTER_VERTICAL);
-            connection->Add(20, 20);
+    toolBar_ = createToolBar();
+    toolBar_->AddTool(ID_CONNECT, "Start", icons::play(), "Start listening for the User Applications", wxITEM_CHECK);
+    toolBar_->AddLabel(wxID_ANY, endpointText(config_.network));
+    toolBar_->AddSeparator();
+    if (config_.uiCombo) {
+        toolBar_->AddLabel(wxID_ANY, "Look:");
+        uiChoice_ = new wxChoice(toolBar_, ID_UI);
+        uiChoice_->Append("DEFAULT");
+        for (const auto& name : config_.common.uiNames) uiChoice_->Append(wxString::FromUTF8(name));
+        const int selected = uiChoice_->FindString(wxString::FromUTF8(config_.common.lookAndFeel));
+        uiChoice_->SetSelection(selected != wxNOT_FOUND ? selected : 0);
+        uiChoice_->SetToolTip("Look and feel of the widgets (the UI definition of the configuration)");
+        toolBar_->AddControl(uiChoice_, "Look and feel");
+        toolBar_->AddSeparator();
+    }
+    toolBar_->AddTool(ID_SAVE_PICTURE, "Picture", icons::snapshot(), "Save a picture of the window as PNG");
+    toolBar_->Realize();
+    dockToolBar(toolBar_, "toolbar");
+    toolBar_->Bind(wxEVT_TOOL, [this](wxCommandEvent& e) {
+        switch (e.GetId()) {
+        case ID_CONNECT: onToggleConnect(); return;
+        case ID_SAVE_PICTURE: onSavePicture(e); return;
+        default: e.Skip();
         }
-        connection->Add(10, 10);
-        sizer->Add(connection, 0, wxEXPAND);
+    });
+    if (uiChoice_ != nullptr) {
+        uiChoice_->Bind(wxEVT_CHOICE, [this](wxCommandEvent& e) {
+            config_.common.lookAndFeel = e.GetString().ToStdString();
+            for (LayerCanvas* canvas : displays_) canvas->requestRefresh();
+        });
     }
-    if (config_.logServerArea || !config_.menus) {
-        log_ = new LogPanel(this);
-        log_->setMaximumLines(config_.logMaximumLines);
-        log_->attachLogging();
-        sizer->Add(log_, 1, wxEXPAND | wxALL, 4);
-    }
-    SetSizer(sizer);
+}
+
+// ---------------------------------------------------------------------------
+// configuration and displays
+// ---------------------------------------------------------------------------
+
+void ServerFrame::loadDefinition()
+{
+    definition_ = CdsDefinition{};
+    definition_.catalog = &WidgetCatalog::forSupplement(config_.common.supplement);
+    definition_.supplement = config_.common.supplement;
+    ConfigResult result;
+    config::loadDefinition(config_.common, config_.definitionFiles, definition_, result);
+    for (const auto& error : result.errors) logger()->error("{}", error);
+    for (const auto& warning : result.warnings) logger()->warn("{}", warning);
+    definition_.background = config_.background;
+    RuntimeOptions options;
+    options.bigEndian = config_.network.bigEndian;
+    options.autoVisible = config_.autoVisible;
+    runtime_ = std::make_unique<CdsRuntime>(definition_, options);
+    runtime_->onNotification = [this] { sendNotifications(); };
+    runtime_->onChanged = [this] {
+        for (LayerCanvas* canvas : displays_) canvas->requestRefresh();
+    };
+    traceSeen_ = 0;
+    openDisplays();
+    setStatusText(wxString::Format("%zu layer%s", definition_.layers.size(), definition_.layers.size() == 1 ? "" : "s"), 3);
+    setStatusText("Configuration: " + wxString::FromUTF8(configFile_.filename().string()), 0);
 }
 
 void ServerFrame::openDisplays()
 {
-    const double ppu = kPixelsPerUnit * config_.zoomFactor;
-    const auto& catalog = WidgetCatalog::forSupplement(config_.common.supplement);
-    (void)catalog;
-    int offset = 0;
+    int position = 0;
+    const auto addDisplay = [&](const wxString& name, int width, int height, std::vector<CanvasLayer> layers) {
+        auto* canvas = new LayerCanvas(this, definition_, runtime_.get(), textRasterizer_, imageLoader_, config_.background);
+        canvas->setDisplaySize(width, height);
+        canvas->setLayers(std::move(layers));
+        canvas->onCursorMoved = [this](const Layer* layer, double x, double y) { onDisplayCursor(layer, x, y); };
+        canvas->onDestroyed = [this](LayerCanvas* c) { removeCanvas(c); };
+        addCanvas(canvas);
+        addPane(canvas,
+                wxAuiPaneInfo().Centre().Row(0).Position(position).MinSize(200, 200).BestSize(kDisplayPixels, kDisplayPixels)
+                    .Floatable()
+                    .Resizable()
+                    .Movable()
+                    .PaneBorder(false),
+                wxString::Format("display_%d", position), name, icons::display(), false);
+        displays_.push_back(canvas);
+        ++position;
+    };
+
     if (!config_.cockpit.displays.empty()) {
-        // windowManager=windows: one window per display of the cockpit configuration
+        // windowManager=windows: one pane per display of the cockpit configuration
         for (const DisplayDef& display : config_.cockpit.displays) {
-            auto* frame = new DisplayFrame(display.name.empty() ? "display" : display.name, startup());
-            if (!frame->create(definition_, *runtime_, textRasterizer_, imageLoader_, config_.background)) {
-                frame->Destroy();
-                continue;
-            }
             const arinc661::Layout* layout = nullptr;
             for (const arinc661::Layout& candidate : display.layouts) {
                 if (candidate.id == display.defaultLayout) layout = &candidate;
             }
             if (layout == nullptr && !display.layouts.empty()) layout = &display.layouts.front();
+            std::vector<CanvasLayer> layers;
             if (layout != nullptr) {
                 for (const WindowLayout& window : layout->windows) {
                     for (const LayerId layerId : window.layers) {
                         if (const Layer* layer = definition_.findLayer(layerId); layer != nullptr) {
-                            frame->addLayer(*layer, window.x, window.y, window.width, window.height, ppu);
+                            layers.push_back(CanvasLayer{layer, window.x, window.y, window.width, window.height});
                         } else {
                             logger()->warn("display {}: layer {} is not defined", display.name, layerId);
                         }
                     }
                 }
             }
-            frame->finishLayout(display.width, display.height, ppu);
-            displays_.push_back(frame);
+            addDisplay("Display: " + wxString::FromUTF8(display.name.empty() ? "display" : display.name), display.width,
+                       display.height, std::move(layers));
         }
     } else {
-        // windowManager=basic: one window per Definition File, its layers stacked
-        std::vector<std::pair<std::filesystem::path, std::vector<const Layer*>>> files;
+        // windowManager=basic: one pane per Definition File, its layers stacked
+        std::vector<std::pair<std::string, std::vector<const Layer*>>> files;
         for (const Layer& layer : definition_.layers) {
-            auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.first == layer.file; });
-            if (it == files.end()) it = files.emplace(files.end(), layer.file, std::vector<const Layer*>{});
+            const std::string file = layer.dfName.empty() ? layer.file.stem().string() : layer.dfName;
+            auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) { return f.first == file; });
+            if (it == files.end()) it = files.emplace(files.end(), file, std::vector<const Layer*>{});
             it->second.push_back(&layer);
         }
+        if (files.empty()) files.emplace(files.end(), "No Definition File", std::vector<const Layer*>{});
         for (const auto& [file, layers] : files) {
-            auto* frame = new DisplayFrame(file.stem().string(), startup());
-            if (!frame->create(definition_, *runtime_, textRasterizer_, imageLoader_, config_.background)) {
-                frame->Destroy();
-                continue;
-            }
-            int width = 0;
-            int height = 0;
+            std::int64_t width = 0;
+            std::int64_t height = 0;
+            std::vector<CanvasLayer> entries;
             for (const Layer* layer : layers) {
-                frame->addLayer(*layer, 0, 0, layer->width, layer->height, ppu);
-                width = std::max(width, static_cast<int>(layer->width));
-                height = std::max(height, static_cast<int>(layer->height));
+                entries.push_back(CanvasLayer{layer, 0, 0, static_cast<int>(layer->width), static_cast<int>(layer->height)});
+                width = std::max(width, layer->width);
+                height = std::max(height, layer->height);
             }
-            frame->finishLayout(width > 0 ? width : 10000, height > 0 ? height : 10000, ppu);
-            displays_.push_back(frame);
+            addDisplay(wxString::FromUTF8(file), static_cast<int>(width > 0 ? width : 10000),
+                       static_cast<int>(height > 0 ? height : 10000), std::move(entries));
         }
     }
-    // the displays open to the right of the console, one after the other
-    const wxSize console = GetClientSize();
-    int x = 40 + console.GetWidth() + 20;
-    for (DisplayFrame* display : displays_) {
-        display->SetPosition(wxPoint(x, 40));
-        x += display->GetClientSize().GetWidth() + 20;
-        display->show();
-    }
-    (void)offset;
+    manager().Update();
+    setStatusText(wxString::Format("%zu display%s", displays_.size(), displays_.size() == 1 ? "" : "s"), 2);
 }
 
 void ServerFrame::closeDisplays()
 {
-    for (DisplayFrame* display : displays_) display->Close(true);
+    for (LayerCanvas* canvas : displays_) {
+        canvas->onFrame = nullptr;
+        manager().DetachPane(canvas);
+        canvas->Destroy();
+    }
     displays_.clear();
+    manager().Update();
 }
+
+void ServerFrame::onOpenConfiguration()
+{
+    wxFileDialog dialog(this, "Open a configuration", "", configFile_.string(), "Properties (*.properties)|*.properties|All files (*.*)|*.*",
+                        wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+    if (dialog.ShowModal() != wxID_OK) return;
+    const std::filesystem::path file = dialog.GetPath().ToStdString();
+    ConfigResult result;
+    const std::optional<ServerConfig> config = config::loadServer(file, result);
+    if (!config.has_value()) {
+        wxString text;
+        for (const auto& error : result.errors) text << wxString::FromUTF8(error) << "\n";
+        wxMessageBox("Cannot read the configuration:\n" + text, "ARINC 661 Server", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    for (const auto& warning : result.warnings) logger()->warn("{}", warning);
+    stopTransport();
+    closeDisplays();
+    runtime_.reset();
+    config_ = *config;
+    configFile_ = std::filesystem::weakly_canonical(file);
+    // the tool bar follows the new configuration
+    manager().DetachPane(toolBar_);
+    toolBar_->Destroy();
+    toolBar_ = nullptr;
+    uiChoice_ = nullptr;
+    loadDefinition();
+    buildToolBar();
+    manager().Update();
+    updateConnectionUi();
+    startTransport();
+}
+
+// ---------------------------------------------------------------------------
+// network
+// ---------------------------------------------------------------------------
 
 void ServerFrame::startTransport()
 {
@@ -241,19 +293,25 @@ void ServerFrame::startTransport()
     transport_->onMessage([this](std::span<const std::byte> message, const net::Peer& from) {
         onMessageFromNetwork(std::vector<std::byte>(message.begin(), message.end()), from);
     });
-    transport_->onError([this](std::string_view what) { CallAfter([this, what = std::string(what)] { log_->appendLine("SERVER: " + what, true); }); });
+    transport_->onError([this](std::string_view what) {
+        CallAfter([this, what = std::string(what)] {
+            if (log_ != nullptr) log_->appendEntry(LogLevel::Error, "server", what);
+        });
+    });
     transport_->onState([this](bool running, std::string_view detail) {
         CallAfter([this, running, detail = std::string(detail)] { onNetworkState(running, detail); });
     });
     if (!transport_->start(error)) {
         logger()->error("{}", error);
+        if (log_ != nullptr) log_->appendEntry(LogLevel::Error, "server", error);
         transport_.reset();
         connected_ = false;
-        if (connectButton_ != nullptr) connectButton_->SetLabel("Connect");
+        updateConnectionUi();
         return;
     }
     connected_ = true;
     logger()->info("Server connected on port {} ({})", config_.network.inputPort, transport_->describe());
+    updateConnectionUi();
 }
 
 void ServerFrame::stopTransport()
@@ -261,29 +319,41 @@ void ServerFrame::stopTransport()
     if (transport_ == nullptr) return;
     transport_.reset();
     connected_ = false;
-    if (connectButton_ != nullptr) connectButton_->SetLabel("Connect");
     logger()->info("Server disconnected");
+    updateConnectionUi();
 }
 
-void ServerFrame::onToggleConnect(wxCommandEvent&)
+void ServerFrame::updateConnectionUi()
 {
-    if (connected_) {
-        stopTransport();
-    } else {
-        startTransport();
+    if (toolBar_ != nullptr) {
+        toolBar_->ToggleTool(ID_CONNECT, connected_);
+        toolBar_->SetToolBitmap(ID_CONNECT, connected_ ? icons::stop() : icons::play());
+        toolBar_->SetToolLabel(ID_CONNECT, connected_ ? "Stop" : "Start");
+        toolBar_->SetToolShortHelp(ID_CONNECT, connected_ ? "Stop listening (the User Applications are disconnected)"
+                                                          : "Start listening for the User Applications");
+        toolBar_->Refresh();
     }
+    setStatusText(connected_ ? "Listening on " + wxString::FromUTF8(transport_ != nullptr ? transport_->describe() : "")
+                             : wxString("Stopped"),
+                   1);
+}
+
+void ServerFrame::onToggleConnect()
+{
+    if (connected_) stopTransport();
+    else startTransport();
 }
 
 void ServerFrame::onNetworkState(bool running, const std::string& detail)
 {
-    if (!detail.empty() && log_ != nullptr) log_->appendLine("SERVER: " + detail, !running);
+    if (!detail.empty() && log_ != nullptr) log_->appendEntry(running ? LogLevel::Info : LogLevel::Warning, "network", detail);
 }
 
 void ServerFrame::onMessageFromNetwork(const std::vector<std::byte>& message, const net::Peer& from)
 {
     // the network thread hands the buffer over; the runtime is applied on the GUI thread
     CallAfter([this, message, from] {
-        if (runtime_ == nullptr) return;
+        if (runtime_ == nullptr || log_ == nullptr) return;
         ApplyStats stats;
         const auto reply = runtime_->applyMessage(
             std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(message.data()), message.size()), stats);
@@ -293,9 +363,10 @@ void ServerFrame::onMessageFromNetwork(const std::vector<std::byte>& message, co
             const auto bytes = std::as_bytes(std::span<const std::uint8_t>(reply));
             transport_->send(std::span<const std::byte>(bytes.begin(), bytes.size()));
         }
-        if (log_ != nullptr && stats.blocks > 0) {
-            log_->appendLine("SERVER: Received " + std::to_string(message.size()) + " bytes from " + from.toString() +
-                             " (" + std::to_string(stats.applied) + " applied, " + std::to_string(stats.errors) + " errors)");
+        if (stats.blocks > 0) {
+            log_->appendEntry(LogLevel::Info, "server",
+                              "Received " + std::to_string(message.size()) + " bytes from " + from.toString() + " (" +
+                                  std::to_string(stats.applied) + " applied, " + std::to_string(stats.errors) + " errors)");
         }
         sendNotifications();
     });
@@ -310,7 +381,7 @@ void ServerFrame::sendNotifications()
     transport_->send(std::span<const std::byte>(bytes.begin(), bytes.size()));
 }
 
-/// One line of the logger for every trace entry produced since `from`.
+/// One line of the log for every trace entry produced since `from`.
 void ServerFrame::onTrace(std::size_t from)
 {
     if (log_ == nullptr) return;
@@ -320,73 +391,80 @@ void ServerFrame::onTrace(std::size_t from)
         const Layer* layer = definition_.findLayer(entry.layer);
         const std::string appli = layer != nullptr ? std::to_string(layer->appliId) : "?";
         std::string line;
-        bool error = false;
+        LogLevel level = LogLevel::Info;
         switch (entry.kind) {
         case RuntimeTrace::Kind::Set:
-            line = "SERVER: Received " + std::string(proto::commandName(proto::CmdSetParameter)) + " for Layer of AppliID " +
-                   appli + " and Layer ID " + std::to_string(entry.layer) + " from client: " + entry.text;
+            line = "Received " + std::string(proto::commandName(proto::CmdSetParameter)) + " for layer of appliID " + appli +
+                   " and layer ID " + std::to_string(entry.layer) + ": " + entry.text;
             break;
         case RuntimeTrace::Kind::Request:
-            line = "SERVER: Received " + std::string(proto::commandName(proto::CmdUaRequest)) + " for Layer of AppliID " +
-                   appli + " and Layer ID " + std::to_string(entry.layer) + " from client: " + entry.text;
+            line = "Received " + std::string(proto::commandName(proto::CmdUaRequest)) + " for layer of appliID " + appli +
+                   " and layer ID " + std::to_string(entry.layer) + ": " + entry.text;
             break;
         case RuntimeTrace::Kind::Error:
-            line = "SERVER: Exception event: " + std::string(proto::errorName(entry.id)) + " (" + entry.text + ")";
-            error = true;
+            line = std::string("Exception ") + std::string(proto::errorName(entry.id)) + ": " + entry.text;
+            level = LogLevel::Error;
             break;
         case RuntimeTrace::Kind::Event:
-            line = "SERVER: Event " + entry.text + " for widget " + std::to_string(entry.widget);
+            line = "Event " + entry.text + " for widget " + std::to_string(entry.widget);
             break;
         case RuntimeTrace::Kind::Note:
-            line = "SERVER: Event " + entry.text + " for layer of AppliID " + appli + " and LayerID " +
-                   std::to_string(entry.layer);
+            line = "Event " + entry.text + " for layer of appliID " + appli + " and layerID " + std::to_string(entry.layer);
             break;
         }
-        log_->appendLine(line, error);
+        log_->appendEntry(level, "runtime", line);
     }
 }
 
-void ServerFrame::reloadDefinition()
+void ServerFrame::onDisplayCursor(const Layer* layer, double x, double y)
 {
-    // not bound in this version: the configuration is read at start-up
+    if (layer == nullptr) {
+        setStatusText(wxString::Format("%zu layer%s", definition_.layers.size(), definition_.layers.size() == 1 ? "" : "s"), 0);
+        return;
+    }
+    setStatusText(wxString::Format("%s: %d, %d", layerName(*layer), static_cast<int>(x), static_cast<int>(y)), 0);
 }
 
-void ServerFrame::onOpenConfig()
+void ServerFrame::onLogAppend(LogLevel level)
 {
+    if (level >= LogLevel::Warning) showOutputPane();
 }
 
 void ServerFrame::onPerformanceOptions(wxCommandEvent&)
 {
-    wxDialog dialog(this, wxID_ANY, "Performance");
+    wxDialog dialog(this, wxID_ANY, "Performance options");
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    auto* row = new wxBoxSizer(wxHORIZONTAL);
-    row->Add(new wxStaticText(&dialog, wxID_ANY, "Channel Selection"), 0, wxALIGN_CENTER_VERTICAL | wxALL, 8);
+    auto* grid = new wxFlexGridSizer(2, FromDIP(8), FromDIP(8));
+    grid->AddGrowableCol(1);
+    grid->Add(new wxStaticText(&dialog, wxID_ANY, "Channel"), 0, wxALIGN_CENTER_VERTICAL);
     auto* channels = new wxChoice(&dialog, wxID_ANY);
-    channels->Append("channel");
+    channels->Append(wxString::FromUTF8(config_.network.name));
     channels->SetSelection(0);
     channels->Disable(); // one channel
-    row->Add(channels, 0, wxALIGN_CENTER_VERTICAL | wxALL, 8);
-    sizer->Add(row, 0, wxEXPAND);
-    auto* detailed = new wxCheckBox(&dialog, wxID_ANY, "Detailed Results");
-    sizer->Add(detailed, 0, wxALL, 8);
+    grid->Add(channels, 1, wxEXPAND);
+    grid->Add(new wxStaticText(&dialog, wxID_ANY, "Results"), 0, wxALIGN_CENTER_VERTICAL);
+    auto* detailed = new wxCheckBox(&dialog, wxID_ANY, "Detailed (every message in the log)");
+    detailed->SetValue(log_->levelFilter() == LogLevel::Debug);
+    grid->Add(detailed, 1, wxEXPAND);
+    sizer->Add(grid, 0, wxEXPAND | wxALL, FromDIP(12));
     auto* buttons = new wxStdDialogButtonSizer();
-    buttons->AddButton(new wxButton(&dialog, wxID_YES, "Yes"));
-    buttons->AddButton(new wxButton(&dialog, wxID_NO, "No"));
+    buttons->AddButton(new wxButton(&dialog, wxID_OK));
+    buttons->AddButton(new wxButton(&dialog, wxID_CANCEL));
     buttons->Realize();
-    sizer->Add(buttons, 0, wxEXPAND | wxALL, 8);
+    sizer->Add(buttons, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
     dialog.SetSizer(sizer);
     dialog.Fit();
     dialog.CentreOnParent();
-    dialog.ShowModal();
+    if (dialog.ShowModal() == wxID_OK) {
+        log_->setLevelFilter(detailed->GetValue() ? LogLevel::Debug : LogLevel::Info);
+    }
 }
 
 void ServerFrame::onClose(wxCloseEvent&)
 {
     stopTransport();
-    closeDisplays();
-    // the displays were closed above; they destroy themselves with their windows
-    displays_.clear();
-    Destroy();
+    for (LayerCanvas* canvas : displays_) canvas->onFrame = nullptr;
+    closeWindow();
 }
 
 } // namespace arinc661::wxui
