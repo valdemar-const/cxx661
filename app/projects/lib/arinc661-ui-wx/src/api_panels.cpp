@@ -325,9 +325,9 @@ std::string SettingsDialog::mcpConfigJson(const std::filesystem::path& shimPath,
     shim["type"] = "local";
     shim["command"] = editor::JsonArray{"python3", shimPath.string(), "--port", std::to_string(port)};
     shim["protocol"] = "legacy"; // the shim speaks the classic initialize handshake
-    if (!token.empty()) shim["environment"] = editor::object({{"J661_TOKEN", token}});
+    if (!token.empty()) shim["environment"] = editor::object({{"CXX661_TOKEN", token}});
     editor::Value servers = editor::Value::object();
-    servers["j661-editor"] = shim;
+    servers["cxx661-editor"] = shim;
     editor::Value mcp = editor::Value::object();
     mcp["servers"] = servers;
     editor::Value root = editor::Value::object();

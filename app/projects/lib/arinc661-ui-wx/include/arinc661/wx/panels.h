@@ -77,7 +77,6 @@ public:
     [[nodiscard]] const LogEntry& entryAt(std::size_t visibleRow) const { return entries_[visible_[visibleRow]]; }
 
 private:
-    friend class LogList;
     void rebuildView();
     void onSave(wxCommandEvent&);
     void onLevelFilter(wxCommandEvent&);

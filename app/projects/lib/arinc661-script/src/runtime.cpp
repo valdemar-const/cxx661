@@ -202,8 +202,8 @@ void countHook(lua_State* L, lua_Debug*)
     if (state->instructions > state->limit) {
         state->failure = "LIMIT";
         // luaL_error formats like Lua (%d only): the number goes in as text
-        const std::string message = "превышен лимит инструкций Lua (" + std::to_string(state->limit) + "); разбейте скрипт на части";
-        luaL_error(L, "%s", message.c_str());
+        lua_pushfstring(L, "превышен лимит инструкций Lua (%d); разбейте скрипт на части", static_cast<lua_Integer>(state->limit));
+        lua_error(L);
     }
     if (std::chrono::steady_clock::now() > state->deadline) {
         state->failure = "TIME";
@@ -389,6 +389,7 @@ public:
     Value log = JsonArray();          // the log of the current/last run
     bool commandFailed{false};        // a command raised a Lua error during the run
     CommandResult lastFailure{CommandResult::success(nullptr)};
+    std::string raiseText;             // the Lua text of the failure, see raiseLuaError()
     std::vector<MissingKey> missingKeys; // keys read from tables that have them not
     std::vector<Warning> runWarnings;    // the warnings of the commands of the run
     int runId{0};                     // numbers the history entries of every run
@@ -609,7 +610,99 @@ Value readJson(lua_State* L, int index, int depth)
     }
 }
 
+/// The refusal or the failure of a command call. `raise` is the text the Lua
+/// error carries (empty: the same text as the log entry). It lives in the
+/// runtime, not on the stack of the Lua callback: see raiseLuaError().
+void recordFailure(ScriptRuntime::Impl& impl, CommandResult failure, const std::string& message, int line, bool withSuggests,
+                   const std::string& raise = std::string())
+{
+    impl.commandFailed = true;
+    impl.lastFailure = failure;
+    std::string text = message;
+    if (!failure.hint.empty()) text += "\n  подсказка: " + failure.hint;
+    if (withSuggests && !failure.suggests.empty()) text += "\n  возможно, вы имели в виду: " + joinNames(failure.suggests);
+    impl.addLog("error", line, text);
+    impl.raiseText = raise.empty() ? text : raise;
+}
+
+/// `lua_error()` with nothing left to destroy in the frame it jumps through.
+/// A `longjmp` across a frame that holds C++ objects is undefined behaviour:
+/// glibc jumps over the frame, MSVC unwinds it and runs the destructors on
+/// the way, which corrupts the heap of the Release build. The text is read
+/// from the runtime (`impl.raiseText`), so this function and its caller hold
+/// no object with a destructor when the jump happens.
+int raiseLuaError(ScriptRuntime::Impl& impl, lua_State* L)
+{
+    luaL_where(L, 1); // the position, as luaL_error() prepends it: "script:12: "
+    lua_pushlstring(L, impl.raiseText.data(), impl.raiseText.size());
+    lua_concat(L, 2);
+    return lua_error(L);
+}
+
+/// Calls the command on the main thread and leaves the result table on the
+/// stack. False: the run failed, the Lua error is recorded in the runtime.
+bool callCommand(lua_State* L, ScriptRuntime::Impl& impl, const std::string& name, int line)
+{
+    Value args = Value::object();
+    if (lua_gettop(L) >= 1) args = readJson(L, 1, 0); // a table: named arguments; a string: the first parameter
+
+    CommandResult result = impl.callOnMain(name, args);
+    if (result.errorCode == "TIMEOUT") {
+        recordFailure(impl, result, result.message, line, true);
+        return false;
+    }
+    if (!result.ok) {
+        recordFailure(impl, result, result.message, line, true);
+        return false;
+    }
+    if (!result.message.empty()) impl.addLog("info", line, name + ": " + result.message);
+    for (const Warning& w : result.warnings) {
+        std::string text = w.param + ": " + w.message;
+        if (!w.correct.empty()) text += " (правильно: " + w.correct + ")";
+        impl.addLog("warning", line, text);
+    }
+    impl.runWarnings.insert(impl.runWarnings.end(), result.warnings.begin(), result.warnings.end());
+    // the result table and its objects carry the metatable of this command
+    const std::string metaKey = "cxx661_meta:" + name;
+    lua_getfield(L, LUA_REGISTRYINDEX, metaKey.c_str());
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushlightuserdata(L, &impl);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_pushcclosure(L, missingIndex, 2);
+        lua_setfield(L, -2, "__index");
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, metaKey.c_str());
+    }
+    const int metaIndex = lua_absindex(L, -1);
+    pushJson(L, result.toJson(), 0, metaIndex);
+    lua_replace(L, -2); // the result takes the place of the metatable
+    return true;
+}
+
+/// The refusal of a call whose arguments are not the one table {name = value}
+/// (a single string counts as the first parameter only where that parameter
+/// is a string: describe("widget.add")).
+void refuseCall(ScriptRuntime::Impl& impl, const std::string& name, const CommandSpec* spec, int line, bool table, int argc, int type)
+{
+    std::string what;
+    if (table) what = "таблица и ещё " + std::to_string(argc - 1) + " аргумент(а)";
+    else if (argc > 1) what = std::to_string(argc) + " аргумент(а)";
+    else what = std::string(lua_typename(nullptr, type));
+    const std::string message = name + ": ожидается один аргумент — таблица {имя = значение}, получено " + what;
+    CommandResult failure = CommandResult::failure("BAD_PARAM", message, spec != nullptr ? "сигнатура: " + CommandRegistry::signature(*spec) : std::string());
+    if (spec != nullptr) {
+        for (const arinc661::editor::ParamSpec& p : spec->params) failure.suggests.push_back(p.name);
+    }
+    failure.next.push_back({"describe(\"" + name + "\")", "параметры команды"});
+    // the log carries the hint; the Lua error is the message alone
+    recordFailure(impl, failure, message, line, false, message);
+}
+
 /// `widget.add{type=...}`: the arguments go to the main thread, the result comes back as a table.
+/// Holds no object with a destructor: every failure path raises the Lua error
+/// from a frame the `longjmp` can safely jump through (see raiseLuaError()).
 int commandCall(lua_State* L)
 {
     auto* context = static_cast<CallContext*>(lua_touserdata(L, lua_upvalueindex(1)));
@@ -625,64 +718,12 @@ int commandCall(lua_State* L)
     const bool positional = argc == 1 && !table && spec != nullptr && !spec->params.empty() &&
                             (spec->params.front().type == arinc661::editor::ParamType::String || spec->params.front().type == arinc661::editor::ParamType::Any);
     if (argc > 1 || (argc == 1 && !table && !positional)) {
-        std::string what;
-        if (table) what = "таблица и ещё " + std::to_string(argc - 1) + " аргумент(а)";
-        else if (argc > 1) what = std::to_string(argc) + " аргумент(а)";
-        else what = std::string(lua_typename(L, lua_type(L, 1)));
-        std::string message = name + ": ожидается один аргумент — таблица {имя = значение}, получено " + what;
-        CommandResult failure = CommandResult::failure("BAD_PARAM", message, spec != nullptr ? "сигнатура: " + CommandRegistry::signature(*spec) : std::string());
-        if (spec != nullptr) {
-            for (const arinc661::editor::ParamSpec& p : spec->params) failure.suggests.push_back(p.name);
-        }
-        failure.next.push_back({"describe(\"" + name + "\")", "параметры команды"});
-        impl.commandFailed = true;
-        impl.lastFailure = failure;
-        impl.addLog("error", line, message + "\n  подсказка: " + failure.hint);
-        return luaL_error(L, "%s", message.c_str());
+        refuseCall(impl, name, spec, line, table, argc, argc >= 1 ? lua_type(L, 1) : LUA_TNONE);
+        return raiseLuaError(impl, L);
     }
-    Value args = Value::object();
-    if (argc >= 1) args = readJson(L, 1, 0); // a table: named arguments; a string: the first parameter
-
-    CommandResult result = impl.callOnMain(name, args);
-    if (result.errorCode == "TIMEOUT") {
-        impl.addLog("error", line, result.message);
-        impl.commandFailed = true;
-        impl.lastFailure = result;
-        return luaL_error(L, "%s", result.message.c_str());
+    if (!callCommand(L, impl, name, line)) {
+        return raiseLuaError(impl, L);
     }
-    if (!result.ok) {
-        impl.commandFailed = true;
-        impl.lastFailure = result;
-        std::string text = result.message;
-        if (!result.hint.empty()) text += "\n  подсказка: " + result.hint;
-        if (!result.suggests.empty()) text += "\n  возможно, вы имели в виду: " + joinNames(result.suggests);
-        impl.addLog("error", line, text);
-        // the protected call of sol2 prefixes the position of the Lua line itself
-        return luaL_error(L, "%s", text.c_str());
-    }
-    if (!result.message.empty()) impl.addLog("info", line, name + ": " + result.message);
-    for (const Warning& w : result.warnings) {
-        std::string text = w.param + ": " + w.message;
-        if (!w.correct.empty()) text += " (правильно: " + w.correct + ")";
-        impl.addLog("warning", line, text);
-    }
-    impl.runWarnings.insert(impl.runWarnings.end(), result.warnings.begin(), result.warnings.end());
-    // the result table and its objects carry the metatable of this command
-    const std::string metaKey = "j661_meta:" + name;
-    lua_getfield(L, LUA_REGISTRYINDEX, metaKey.c_str());
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_newtable(L);
-        lua_pushlightuserdata(L, &impl);
-        lua_pushlstring(L, name.data(), name.size());
-        lua_pushcclosure(L, missingIndex, 2);
-        lua_setfield(L, -2, "__index");
-        lua_pushvalue(L, -1);
-        lua_setfield(L, LUA_REGISTRYINDEX, metaKey.c_str());
-    }
-    const int metaIndex = lua_absindex(L, -1);
-    pushJson(L, result.toJson(), 0, metaIndex);
-    lua_replace(L, -2); // the result takes the place of the metatable
     return 1;
 }
 

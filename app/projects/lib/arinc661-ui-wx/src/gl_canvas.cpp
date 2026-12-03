@@ -8,6 +8,7 @@
 #include <wx/choicdlg.h>
 #include <wx/dcbuffer.h>
 #include <wx/defs.h>
+#include <wx/dynlib.h>
 #include <wx/image.h>
 #include <wx/mstream.h>
 #include <wx/textdlg.h>
@@ -37,7 +38,29 @@ wxGLAttributes canvasAttributes()
 /// glad loader backed by the wx context (wglGetProcAddress / glXGetProcAddressARB ...).
 GLADapiproc loadGlFunction(const char* name)
 {
-    return wxGLContext::GetProcAddress<GLADapiproc>(wxString::FromAscii(name));
+    GLADapiproc proc = wxGLContext::GetProcAddress<GLADapiproc>(wxString::FromAscii(name));
+#ifdef _WIN32
+    if (proc == nullptr) {
+        // wglGetProcAddress() need not answer for the entry points of OpenGL
+        // 1.1 (glDrawArrays, glGetString ...): opengl32.dll exports them.
+        // The loader of glad looks there too; here the same second step.
+        static wxDynamicLibrary opengl("opengl32.dll", wxDL_VERBATIM);
+        if (opengl.IsLoaded()) proc = reinterpret_cast<GLADapiproc>(opengl.RawGetSymbol(name));
+    }
+#else
+    (void)name;
+#endif
+    return proc;
+}
+
+/// The strings of the context (GL_VERSION / GL_RENDERER) for the log.
+std::string glString(unsigned int name)
+{
+    using GetString = const unsigned char*(APIENTRY*)(unsigned int);
+    const auto getString = reinterpret_cast<GetString>(loadGlFunction("glGetString"));
+    if (getString == nullptr) return "(glGetString is not available)";
+    const unsigned char* text = getString(name);
+    return text != nullptr ? std::string(reinterpret_cast<const char*>(text)) : std::string("(null)");
 }
 
 /// Entries of a string array parameter of a widget (EntryList, LabelStringArray ...).
@@ -148,7 +171,8 @@ bool LayerCanvas::ensureContext()
     if (!glReady_) {
         const int version = gladLoadGLContext(&glad_, loadGlFunction);
         if (version == 0) {
-            logger()->error("cannot load the OpenGL functions through the window context");
+            logger()->error("cannot load the OpenGL functions through the window context ({} | {})", glString(0x1F02 /* GL_VERSION */),
+                            glString(0x1F01 /* GL_RENDERER */));
             return false;
         }
         logger()->info("OpenGL {}.{} loaded with glad (reentrant GladGLContext)", GLAD_VERSION_MAJOR(version),

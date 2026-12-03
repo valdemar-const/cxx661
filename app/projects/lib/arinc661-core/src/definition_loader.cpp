@@ -364,7 +364,7 @@ LoadResult DefinitionLoader::loadDefinitionFile(const std::filesystem::path& fil
     if (result.layers == 0) {
         result.error(where + ": no layer in the Definition File");
     }
-    log::get("j661.core")->info("loaded {} layer(s) from {}", result.layers, file.string());
+    log::get("cxx661.core")->info("loaded {} layer(s) from {}", result.layers, file.string());
     return result;
 }
 

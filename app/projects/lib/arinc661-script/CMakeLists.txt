@@ -15,10 +15,10 @@ find_package(sol            REQUIRED)
 find_package(arinc661-core  REQUIRED)
 find_package(arinc661-editor-core REQUIRED)
 
-j661_system_headers(sol2)
+cxx661_system_headers(sol2)
 
 # sol2 templates are heavy: one translation unit includes them (runtime.cpp).
-j661_add_library(arinc661_script ARINC661_SCRIPT
+cxx661_add_library(arinc661_script ARINC661_SCRIPT
     ALIAS arinc661::script
     include/arinc661/script/export.h
     include/arinc661/script/runtime.h
@@ -31,6 +31,6 @@ target_link_libraries(arinc661_script PUBLIC
     lua::lua
     Threads::Threads)
 
-if(J661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+if(CXX661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
     add_subdirectory(tests)
 endif()

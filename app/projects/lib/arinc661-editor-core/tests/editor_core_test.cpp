@@ -28,9 +28,9 @@ protected:
         session = std::make_unique<EditorSession>(definition);
         // relative paths resolve inside the temporary directory; the sample
         // files of the toolkit may be read
-        session->setBaseDirectory(fs::temp_directory_path() / "j661-editor-core-test");
+        session->setBaseDirectory(fs::temp_directory_path() / "cxx661-editor-core-test");
         session->allowDirectory(session->baseDirectory());
-        session->allowDirectory(fs::path(J661_APP_DIR) / "sampleFiles");
+        session->allowDirectory(fs::path(CXX661_APP_DIR) / "sampleFiles");
         fs::create_directories(session->baseDirectory());
         registerBuiltinCommands(registry);
         notices = 0;
@@ -41,7 +41,7 @@ protected:
     {
         session.reset();
         std::error_code ec;
-        fs::remove_all(fs::temp_directory_path() / "j661-editor-core-test", ec);
+        fs::remove_all(fs::temp_directory_path() / "cxx661-editor-core-test", ec);
     }
 
     /// Runs a command and expects success.
@@ -215,7 +215,7 @@ TEST_F(EditorCoreTest, HelloGreets)
     session->apiInfo.version = "test";
     CommandResult r = ok("hello");
     EXPECT_EQ(at(r.value, "version"), "test");
-    EXPECT_EQ(at(r.value, "name"), "j661-editor");
+    EXPECT_EQ(at(r.value, "name"), "cxx661-editor");
     EXPECT_TRUE(at(r.value, "start").size() >= 2u);
     EXPECT_TRUE(at(r.value, "sections").size() == registry.categories().size());
     EXPECT_TRUE(at(r.value, "document").is_null());
@@ -523,13 +523,13 @@ TEST_F(EditorCoreTest, HistoryStartsAnewWithAnotherFile)
     ok("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}}));
     EXPECT_EQ(session->current()->history.size(), 1u);
     // the sample DF of the toolkit (read only: saved copies go to the temporary directory)
-    CommandResult r = ok("df.open", object({{"path", (fs::path(J661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml").string()}}));
+    CommandResult r = ok("df.open", object({{"path", (fs::path(CXX661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml").string()}}));
     EXPECT_TRUE(r.value.at("layer_details").size() >= 1u);
     EXPECT_EQ(session->current()->history.size(), 0u);
     EXPECT_EQ(session->documents().size(), 2u);
     ok("df.new");
     EXPECT_EQ(session->documents().size(), 3u);
-    fail("df.open", object({{"path", (fs::path(J661_APP_DIR) / "sampleFiles" / "no-such-file.xml").string()}}), "NOT_FOUND");
+    fail("df.open", object({{"path", (fs::path(CXX661_APP_DIR) / "sampleFiles" / "no-such-file.xml").string()}}), "NOT_FOUND");
     EXPECT_EQ(session->documents().size(), 3u); // nothing stayed behind
 }
 
@@ -600,7 +600,7 @@ TEST(Settings, RoundTrip)
     const std::string text = settings.toToml();
     EXPECT_NE(text.find("port = 9000"), std::string::npos);
 
-    const fs::path file = fs::temp_directory_path() / "j661-settings-test" / "settings.toml";
+    const fs::path file = fs::temp_directory_path() / "cxx661-settings-test" / "settings.toml";
     std::error_code ec;
     std::string error;
     ASSERT_TRUE(settings.save(file, error)) << error;
@@ -617,7 +617,8 @@ TEST(Settings, RoundTrip)
     const std::vector<fs::path> dirs = loaded.scriptDirectories();
     ASSERT_EQ(dirs.size(), 2u);
     EXPECT_EQ(dirs.front(), file.parent_path() / "scripts");
-    EXPECT_EQ(dirs.back(), fs::path("/tmp/other"));
+    // a rooted path without a drive keeps its meaning on Windows (C:/tmp/other)
+    EXPECT_TRUE(dirs.back().generic_string().ends_with("/tmp/other")) << dirs.back();
     EXPECT_EQ(loaded.rpc.ports(), (std::vector<int>{9000, 9001, 9002}));
     fs::remove_all(file.parent_path(), ec);
 }
@@ -625,14 +626,14 @@ TEST(Settings, RoundTrip)
 TEST(Settings, MissingAndBrokenFiles)
 {
     std::string error;
-    AppSettings defaults = AppSettings::load(fs::temp_directory_path() / "j661-no-such-settings.toml", error);
+    AppSettings defaults = AppSettings::load(fs::temp_directory_path() / "cxx661-no-such-settings.toml", error);
     EXPECT_TRUE(error.empty());
     EXPECT_TRUE(defaults.rpc.enabled);
     EXPECT_EQ(defaults.rpc.port, 8661);
     EXPECT_FALSE(defaults.save("", error));
     EXPECT_FALSE(error.empty());
 
-    const fs::path broken = fs::temp_directory_path() / "j661-settings-broken.toml";
+    const fs::path broken = fs::temp_directory_path() / "cxx661-settings-broken.toml";
     { std::ofstream out(broken); out << "[rpc\nport = " ; }
     AppSettings bad = AppSettings::load(broken, error);
     EXPECT_FALSE(error.empty());
@@ -644,7 +645,7 @@ TEST(Settings, MissingAndBrokenFiles)
 TEST(Settings, DefaultFileIsWellFormed)
 {
     std::string error;
-    const fs::path file = fs::temp_directory_path() / "j661-settings-default.toml";
+    const fs::path file = fs::temp_directory_path() / "cxx661-settings-default.toml";
     { std::ofstream out(file); out << AppSettings::defaultToml(); }
     AppSettings loaded = AppSettings::load(file, error);
     EXPECT_TRUE(error.empty()) << error;

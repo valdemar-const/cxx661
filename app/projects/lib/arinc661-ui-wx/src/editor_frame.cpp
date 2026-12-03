@@ -92,7 +92,7 @@ std::filesystem::path writeRuntimeProperties(const EditorConfig& config, const s
                                               const char* program)
 {
     const std::filesystem::path file = std::filesystem::temp_directory_path() /
-                                       (std::string("j661-") + program + "-from-editor.properties");
+                                       (std::string("cxx661-") + program + "-from-editor.properties");
     std::ofstream out(file, std::ios::trunc);
     out << "supplement=" << config.common.supplement << "\n";
     if (!config.common.graphics.empty()) out << "graphics=" << config.common.graphics.string() << "\n";
@@ -109,7 +109,7 @@ void runProgram(wxWindow* parent, const EditorConfig& config, const std::filesys
 {
     const std::filesystem::path properties = writeRuntimeProperties(config, df, program);
     const std::filesystem::path exeDir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath().ToStdString();
-    std::filesystem::path exe = exeDir / (std::string("j661-") + program);
+    std::filesystem::path exe = exeDir / (std::string("cxx661-") + program);
 #ifdef _WIN32
     exe.replace_extension(".exe");
 #endif
@@ -154,7 +154,7 @@ int askSave(wxWindow* parent, const EditorTab& tab)
     return dialog.ShowModal();
 }
 
-/// One JSON-RPC call over HTTP to the local management server (J661_SMOKE=rpc).
+/// One JSON-RPC call over HTTP to the local management server (CXX661_SMOKE=rpc).
 std::string httpPost(const std::string& host, unsigned short port, const std::string& body, int& status)
 {
     namespace asio = boost::asio;
@@ -401,8 +401,8 @@ bool EditorFrame::create()
     updateZoomChoice();
     show();
     armScreenshot();
-    // J661_CHOOSER_SHOT: open the widget chooser once (picture of the dialog, then exit)
-    if (std::getenv("J661_CHOOSER_SHOT") != nullptr) {
+    // CXX661_CHOOSER_SHOT: open the widget chooser once (picture of the dialog, then exit)
+    if (std::getenv("CXX661_CHOOSER_SHOT") != nullptr) {
         CallAfter([this] {
             WidgetChooserDialog chooser(this, *definition_.catalog);
             chooser.ShowModal();
@@ -410,7 +410,7 @@ bool EditorFrame::create()
         });
     }
     // the self-checks without a user (screenshots of the Output pane show the result)
-    const char* smoke = std::getenv("J661_SMOKE");
+    const char* smoke = std::getenv("CXX661_SMOKE");
     if (smoke != nullptr && std::string_view(smoke) == "edit") {
         CallAfter([this] { smokeEdit(); });
     }
@@ -576,7 +576,7 @@ void EditorFrame::startServer()
     server_->setAuthToken(settings_.rpc.token);
     server_->setLogger([this](const std::string& line) { logger()->info("{}", line); });
     ed::Value info = ed::Value::object();
-    info["name"] = "j661-editor";
+    info["name"] = "cxx661-editor";
     info["version"] = std::string(toolkitVersion());
     info["methods"] = api_->methods();
     server_->setInfo(info);
@@ -587,7 +587,7 @@ void EditorFrame::startServer()
         showOutputPane();
         return;
     }
-    session_->apiInfo.name = "j661-editor";
+    session_->apiInfo.name = "cxx661-editor";
     session_->apiInfo.version = std::string(toolkitVersion());
     session_->apiInfo.url = server_->url();
     setStatusText("API: " + wxString::FromUTF8(server_->url()), 4);
@@ -638,7 +638,7 @@ void EditorFrame::smokeRpc()
         const std::string host = settings_.rpc.host;
         const unsigned short port = server_->port();
         const ed::Value hello = rpcResult(host, port, "hello", ed::Value::object());
-        check(at(hello, "ok") == true && at(at(hello, "data"), "name") == "j661-editor", "hello", hello);
+        check(at(hello, "ok") == true && at(at(hello, "data"), "name") == "cxx661-editor", "hello", hello);
         const ed::Value described = rpcResult(host, port, "describe", ed::object({{"name", "A661_PUSH_BUTON"}}));
         check(at(described, "ok") == false && suggestsContain(described, "A661_PUSH_BUTTON"), "describe with a typo suggests A661_PUSH_BUTTON", described);
         const ed::Value opened = rpcResult(host, port, "df.open", ed::object({{"path", "sampleFiles/ARINC_WidgetSet1.xml"}}));

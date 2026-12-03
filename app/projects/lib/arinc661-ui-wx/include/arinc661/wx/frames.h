@@ -201,13 +201,13 @@ private:
     void applySettings();
     void openSettings();
     void runConsoleScript(const std::string& source);
-    /// J661_SMOKE=rpc: the server answered hello, describe, a script, an error with a hint, a screenshot.
+    /// CXX661_SMOKE=rpc: the server answered hello, describe, a script, an error with a hint, a screenshot.
     void smokeRpc();
     /// One check of a self-check: `ok`, what was checked, the answer it came from.
     using SmokeCheck = std::function<void(bool ok, const std::string& what, const editor::Value& result)>;
     /// Runs the checks against the local server on a worker thread; logs "smoke: <name> ok".
     void runSmoke(const char* name, std::function<void(const SmokeCheck&)> checks);
-    /// J661_SMOKE=feedback: rollback, Lua error hints, warnings, rect/scale screenshot, colours by name.
+    /// CXX661_SMOKE=feedback: rollback, Lua error hints, warnings, rect/scale screenshot, colours by name.
     void smokeFeedback();
 
     EditorTab* currentTab() const;
@@ -246,9 +246,9 @@ private:
     /// Creates a widget of a given type (what the chooser returns); returns its identifier.
     WidgetId createWidget(EditorTab& tab, Layer& layer, const Widget* parent, const Widget* sibling, int where,
                           const std::string& type);
-    /// J661_SMOKE=edit: the editing paths without a user.
+    /// CXX661_SMOKE=edit: the editing paths without a user.
     void smokeEdit();
-    /// J661_SMOKE=layout: the saved layout must show every pane again.
+    /// CXX661_SMOKE=layout: the saved layout must show every pane again.
     void smokeLayout();
     void deleteWidget(EditorTab& tab, Layer& layer, Widget& widget);
     void deleteLayer(EditorTab& tab, Layer& layer);

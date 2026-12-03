@@ -1,4 +1,4 @@
-// j661-client: the UA test tool. Loads the Definition Files of a CDS, lets
+// cxx661-client: the UA test tool. Loads the Definition Files of a CDS, lets
 // the user compose run-time messages (parameters, layer requests) and sends
 // them to the CDS; the events of the CDS are logged.
 #include <cstdio>
@@ -24,7 +24,7 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
     std::optional<ClientConfig> config = config::loadClient(configPath, result);
     if (!config.has_value()) {
         for (const auto& error : result.errors) {
-            std::fprintf(stderr, "j661-client: %s\n", error.c_str());
+            std::fprintf(stderr, "cxx661-client: %s\n", error.c_str());
         }
         config = config::defaultClient();
     }
@@ -40,7 +40,7 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
 class ClientApp final : public ToolkitApp {
 public:
     ClientApp()
-        : ToolkitApp("j661-client", "config/arincWindowClient1.properties",
+        : ToolkitApp("cxx661-client", "config/arincWindowClient1.properties",
                      [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
     {
     }

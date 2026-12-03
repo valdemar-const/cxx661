@@ -175,7 +175,7 @@ TEST(Server, AnswersHelloAndDescribe)
     editor.session->apiInfo.version = "1.2.3";
     RpcServer server;
     server.setHandler([&editor](const Request& request) { return (*editor.api)(request); });
-    server.setInfo(object({{"name", "j661-editor"}, {"version", "1.2.3"}}));
+    server.setInfo(object({{"name", "cxx661-editor"}, {"version", "1.2.3"}}));
     std::string error;
     ASSERT_TRUE(server.start("127.0.0.1", {freePort()}, error)) << error;
     EXPECT_EQ(server.url(), "http://127.0.0.1:" + std::to_string(server.port()));
@@ -183,7 +183,7 @@ TEST(Server, AnswersHelloAndDescribe)
 
     const HttpAnswer page = http("GET", server.port(), "");
     EXPECT_EQ(page.status, 200);
-    EXPECT_NE(page.body.find("j661-editor"), std::string::npos);
+    EXPECT_NE(page.body.find("cxx661-editor"), std::string::npos);
     EXPECT_NE(page.body.find("curl"), std::string::npos);
     EXPECT_EQ(http("OPTIONS", server.port(), "").status, 204);
     EXPECT_EQ(http("DELETE", server.port(), "").status, 405);
@@ -246,8 +246,8 @@ TEST(Server, EvalScriptRollsBackUnlessKeepChanges)
     std::string error;
     ASSERT_TRUE(server.start("127.0.0.1", {freePort()}, error)) << error;
     // the sample of the repository is opened read-only here (nothing is saved)
-    editor.session->setBaseDirectory(std::filesystem::path(J661_APP_DIR));
-    editor.session->allowDirectory(std::filesystem::path(J661_APP_DIR) / "sampleFiles");
+    editor.session->setBaseDirectory(std::filesystem::path(CXX661_APP_DIR));
+    editor.session->allowDirectory(std::filesystem::path(CXX661_APP_DIR) / "sampleFiles");
     const Value opened = parseJson(post(server.port(), R"({"jsonrpc":"2.0","id":1,"method":"df.open","params":{"path":"sampleFiles/ARINC_WidgetSet1.xml"}})"), error);
     ASSERT_TRUE(error.empty()) << error;
     ASSERT_EQ(at(at(opened, "result"), "ok"), true) << dump(opened);

@@ -24,7 +24,7 @@ app/                       сам проект (CMake-монорепозитор
   README.md                документация проекта: сборка, запуск, API команд, Lua, сервер, MCP
   build/cmake/             логика сборки, cpm, Find-модули, рецепты Lua и sol2
   projects/lib/arinc661-*  библиотеки (core, net, gl, render, editor-core, script, rpc, ui-wx)
-  projects/bin/j661-*      тонкие main.cpp трёх программ
+  projects/bin/cxx661-*      тонкие main.cpp трёх программ
   tools/mcp-shim/          Python-шим: MCP stdio → порт редактора
   tools/check_examples.py  проверка примеров README и hello через живой редактор
   tools/gen_widget_catalog.py  генератор каталога виджетов из arincWidgets.xml
@@ -34,7 +34,7 @@ app/                       сам проект (CMake-монорепозитор
   Cargo.toml, build.rs     мостик для Craft Anything: cargo build вызывает CMake
 ```
 
-Корневой `CMakeLists.txt` делает `project(j661)` и включает `build/cmake/main.cmake`.
+Корневой `CMakeLists.txt` делает `project(cxx661)` и включает `build/cmake/main.cmake`.
 Каждый подпроект в `projects/lib|bin` — самостоятельный CMake-проект: зависимости через
 обычный `find_package`, свои библиотеки ищут локальные Find-модули.
 
@@ -42,13 +42,13 @@ app/                       сам проект (CMake-монорепозитор
 
 | Что | Где на машине автора | Если нет |
 |---|---|---|
-| gcc 15.1 | `~/toolchains/gcc-15.1.0-x86_64` | пресет `default` берёт системный компилятор (нужен C++23) или задайте `J661_GCC_ROOT` |
+| gcc 15.1 | `~/toolchains/gcc-15.1.0-x86_64` | пресет `default` берёт системный компилятор (нужен C++23) или задайте `CXX661_GCC_ROOT` |
 | `cpm` + кладовая | `~/workspace/personal/cpm`, кэш `~/cmake/cpm_cache`, `cpm env` | поставить cpm; при пустом кэше зависимости качаются из сети |
 | wxWidgets 3.3.4 | кладовая cpm | нужен GTK 3 dev-пакет (`libgtk+3-devel` / `libgtk-3-dev`) |
 | Ninja, CMake ≥ 3.28, Python 3 + Jinja2 | системные | `pip install jinja2` |
 | Rust (только для мостика Craft Anything) | `~/.cargo/bin` | не обязателен для сборки через CMake |
 | харнесс русских проверок | `~/workspace/personal/dev-harness` (github: valdemar-const/dev-harness) | `sh harness/install.sh` |
-| opencode MCP `j661-editor` | `opencode.json` в корне (не в git) | `opencode mcp add j661-editor -- python3 <путь>/app/tools/mcp-shim/mcp_shim.py --port 8661` |
+| opencode MCP `cxx661-editor` | `opencode.json` в корне (не в git) | `opencode mcp add cxx661-editor -- python3 <путь>/app/tools/mcp-shim/mcp_shim.py --port 8661` |
 
 `.local-sdk/gtk3/` — локальный SDK без root, на другой машине не нужен.
 
@@ -59,17 +59,17 @@ app/                       сам проект (CMake-монорепозитор
 ```sh
 cmake --preset gcc-15 && cmake --build --preset gcc-15      # или cmake --preset default
 ctest --test-dir out/default --output-on-failure            # 5 наборов: core, net, editor-core, script, rpc
-out/default/bin/j661-editor sampleFiles/ARINC_WidgetSet1.xml
-out/default/bin/j661-server                                 # config/arincWindowClient1.properties
-cargo build && target/...                                   # мостик Craft Anything (запускает j661-server)
+out/default/bin/cxx661-editor sampleFiles/ARINC_WidgetSet1.xml
+out/default/bin/cxx661-server                                 # config/arincWindowClient1.properties
+cargo build && target/...                                   # мостик Craft Anything (запускает cxx661-server)
 ```
 
 Самопроверки без экрана (пишут в Output и stdout):
 
 ```sh
-J661_SMOKE=rpc      out/default/bin/j661-editor --screenshot shots/rpc.png
-J661_SMOKE=feedback out/default/bin/j661-editor --screenshot shots/feedback.png
-J661_SMOKE=layout   out/default/bin/j661-editor --screenshot shots/layout.png
+CXX661_SMOKE=rpc      out/default/bin/cxx661-editor --screenshot shots/rpc.png
+CXX661_SMOKE=feedback out/default/bin/cxx661-editor --screenshot shots/feedback.png
+CXX661_SMOKE=layout   out/default/bin/cxx661-editor --screenshot shots/layout.png
 python3 tools/check_examples.py --port 8661                # редактор должен быть запущен
 ```
 
@@ -165,8 +165,8 @@ just lint app/README.md                     # орфография: just spell, 
   вставляйте юникод в format-строку.
 - wxAUI `LoadPerspective` прячет панели без имени: у каждой панели постоянное имя.
 - Автоматизация мыши через XTest ненадёжна (окно может быть вне экрана). Для трасс падений —
-  gdb batch с `--args out/default/bin/j661-editor`.
-- Не `pkill -f` по шаблону, который есть в вашей же командной строке; используйте `pkill -x j661-editor`.
+  gdb batch с `--args out/default/bin/cxx661-editor`.
+- Не `pkill -f` по шаблону, который есть в вашей же командной строке; используйте `pkill -x cxx661-editor`.
 - Просмотрщик PNG агента показывает рамку «TEXT», которой нет в файле — обрежьте и проверьте.
 - `investigation.cany/` ведёт Craft Anything: `core_handoff_write` в конце хода,
   `core_brief_write` и `core_plan_update` до анализа. Handoff предыдущего хода — в `handoff.md`.

@@ -111,7 +111,7 @@ void ClientFrame::buildMenus()
 
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { onLoad(); }, ID_LOAD);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) {
-        wxFileDialog dialog(this, "Save the communication log", "", "j661-client-log.txt", "Text file (*.txt)|*.txt",
+        wxFileDialog dialog(this, "Save the communication log", "", "cxx661-client-log.txt", "Text file (*.txt)|*.txt",
                             wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
         if (dialog.ShowModal() == wxID_OK) log_->saveToFile(dialog.GetPath().ToStdString());
     }, ID_SAVE_LOG);
@@ -292,7 +292,7 @@ void ClientFrame::updateConnectionUi()
     toolBar_->SetToolBitmap(ID_CONNECT, connected_ ? icons::disconnect() : icons::connect());
     toolBar_->SetToolShortHelp(ID_CONNECT, connected_ ? "Disconnect from the CDS (Ctrl+Shift+C)" : "Connect to the CDS (Ctrl+Shift+C)");
     toolBar_->Realize();
-    setStatusText(connected_ ? "Connected to " + endpoint : "Disconnected", 1);
+    setStatusText(connected_ ? "Connected to " + endpoint : wxString("Disconnected"), 1);
     if (outbox_ != nullptr) outbox_->setConnected(connected_);
     if (element_ != nullptr) element_->setConnected(connected_);
 }
@@ -307,7 +307,7 @@ void ClientFrame::updateStatus()
                                         definition_.layers.size() == 1 ? "" : "s", files.size(), files.size() == 1 ? "" : "s"),
                        2);
     if (outbox_ != nullptr) {
-        setStatusText(outbox_->empty() ? "Outbox: empty"
+        setStatusText(outbox_->empty() ? wxString("Outbox: empty")
                                        : wxString::Format("Outbox: %zu message%s", outbox_->count(),
                                                           outbox_->count() == 1 ? "" : "s"),
                        3);

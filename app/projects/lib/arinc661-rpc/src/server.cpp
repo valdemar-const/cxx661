@@ -65,7 +65,7 @@ std::string httpStatus(int code, const std::string& reason)
 std::string httpResponse(int code, const std::string& reason, const std::string& body, const std::string& contentType = "application/json; charset=utf-8")
 {
     std::string out = httpStatus(code, reason);
-    out += "Server: j661-editor\r\n";
+    out += "Server: cxx661-editor\r\n";
     out += "Access-Control-Allow-Origin: *\r\n";
     out += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
     out += "Access-Control-Allow-Headers: Content-Type, Authorization\r\n";
@@ -234,12 +234,12 @@ public:
         if (method == "GET") {
             Value status = info;
             status["url"] = "http://" + host + ":" + std::to_string(port->load());
-            const std::string text = "j661-editor: локальный сервер управления (JSON-RPC 2.0 over HTTP)\n\n" +
+            const std::string text = "cxx661-editor: локальный сервер управления (JSON-RPC 2.0 over HTTP)\n\n" +
                                      dumpPretty(status) +
                                      "\n\nПример вызова (POST /):\n" +
                                      "  curl -s -X POST http://" + host + ":" + std::to_string(port->load()) +
                                      " -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\"}'\n";
-            finish(session, httpResponse(200, "OK", textPage("j661-editor", text), "text/html; charset=utf-8"));
+            finish(session, httpResponse(200, "OK", textPage("cxx661-editor", text), "text/html; charset=utf-8"));
             return;
         }
         if (method != "POST") {
@@ -356,8 +356,12 @@ bool RpcServer::start(const std::string& host, const std::vector<int>& ports, st
         tcp::acceptor acceptor(impl_->io);
         acceptor.open(endpoint.protocol(), ec);
         if (ec) continue;
+#ifndef _WIN32
+        // On Windows SO_REUSEADDR lets a second listener bind the same port:
+        // the next free port would never be looked for.
         asio::socket_base::reuse_address reuse(true);
         acceptor.set_option(reuse, ec);
+#endif
         acceptor.bind(endpoint, ec);
         if (ec) {
             if (!tried.empty()) tried += ", ";

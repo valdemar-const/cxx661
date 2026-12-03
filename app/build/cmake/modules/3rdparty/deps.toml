@@ -1,12 +1,12 @@
 # cpm project manifest. Layers: global pantry ($CPM_HOME/deps.toml) is the base,
 # this file overlays it (more local wins). After editing (from project root): cpm generate
-project      = "j661"
+project      = "cxx661"
 network_when = "CPM_FETCH"            # configure-time predicate gating git/tar tiers
 # patch_prefix = "${PROJECT_SOURCE_DIR}/build/patches"   # where <archive-base>/<name>.patch files live
 # To override the patch tool (e.g. on Windows), in configure.cmake:
 #   set(CPM_PATCH_COMMAND "${Python3_EXECUTABLE} -m patch -p1" CACHE STRING "" FORCE)
 
-# Dependency set of the j661 monorepo. Subprojects consume them with plain
+# Dependency set of the cxx661 monorepo. Subprojects consume them with plain
 # `find_package(<Name> ...)`: the Find<Name>.cmake files generated next to this
 # file route the call to cpm (local archive from $CPM_PRELOAD, git tag, tarball).
 

@@ -66,7 +66,7 @@ protected:
     void sink_it_(const spdlog::details::log_msg& msg) override
     {
         const std::string name(msg.logger_name.data(), msg.logger_name.size());
-        // the names of the toolkit loggers are "j661.server" ...: the suffix is enough
+        // the names of the toolkit loggers are "cxx661.server" ...: the suffix is enough
         const std::size_t dot = name.rfind('.');
         auto* event = new LogLineEvent(toLogLevel(msg.level), dot == std::string::npos ? name : name.substr(dot + 1),
                                        std::string(msg.payload.data(), msg.payload.size()));
@@ -393,8 +393,8 @@ LogPanel::LogPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 
 void LogPanel::attachLogging(spdlog::level::level_enum level)
 {
-    // J661_LOG_STDERR=1: mirror the log to stderr (screenshots, debugging)
-    if (std::getenv("J661_LOG_STDERR") != nullptr) {
+    // CXX661_LOG_STDERR=1: mirror the log to stderr (screenshots, debugging)
+    if (std::getenv("CXX661_LOG_STDERR") != nullptr) {
         auto dist = std::make_shared<spdlog::sinks::dist_sink_mt>();
         dist->add_sink(std::make_shared<LogPanelSink>(this));
         dist->add_sink(std::make_shared<spdlog::sinks::stderr_sink_mt>());
@@ -488,7 +488,7 @@ void LogPanel::onAutoScroll(wxCommandEvent&)
 
 void LogPanel::onSave(wxCommandEvent&)
 {
-    wxFileDialog dialog(this, "Save the output", "", "j661-output.txt", "Text file (*.txt)|*.txt|All files (*.*)|*.*",
+    wxFileDialog dialog(this, "Save the output", "", "cxx661-output.txt", "Text file (*.txt)|*.txt|All files (*.*)|*.*",
                         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dialog.ShowModal() != wxID_OK) return;
     saveToFile(dialog.GetPath().ToStdString());
@@ -1525,8 +1525,8 @@ WidgetChooserDialog::WidgetChooserDialog(wxWindow* parent, const WidgetCatalog& 
     list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent&) { onActivated(); });
     ok_->SetDefault();
     search_->SetFocus();
-    // J661_CHOOSER_SHOT=<file.png>: picture of the dialog for the automated checks
-    if (const char* shot = std::getenv("J661_CHOOSER_SHOT"); shot != nullptr) {
+    // CXX661_CHOOSER_SHOT=<file.png>: picture of the dialog for the automated checks
+    if (const char* shot = std::getenv("CXX661_CHOOSER_SHOT"); shot != nullptr) {
         Bind(wxEVT_SHOW, [this, file = std::string(shot)](wxShowEvent& e) {
             e.Skip();
             auto* timer = new wxTimer(this);

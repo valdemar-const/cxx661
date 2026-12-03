@@ -12,9 +12,9 @@ find_package(nlohmann_json  REQUIRED)     # cpm: JSON values of the command laye
 find_package(rapidfuzz      REQUIRED)     # cpm: "did you mean" hints
 find_package(arinc661-core  REQUIRED)
 
-j661_system_headers(spdlog nlohmann_json rapidfuzz)
+cxx661_system_headers(spdlog nlohmann_json rapidfuzz)
 
-j661_add_library(arinc661_editor_core ARINC661_EDITOR
+cxx661_add_library(arinc661_editor_core ARINC661_EDITOR
     ALIAS arinc661::editor-core
     STRICT
     include/arinc661/editor/commands.h
@@ -43,6 +43,6 @@ target_link_libraries(arinc661_editor_core PUBLIC
     rapidfuzz::rapidfuzz
     spdlog::spdlog)
 
-if(J661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+if(CXX661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
     add_subdirectory(tests)
 endif()

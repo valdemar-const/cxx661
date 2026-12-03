@@ -13,9 +13,9 @@ find_package(Boost 1.91     REQUIRED)          # cpm: Boost.Asio (header-only)
 find_package(spdlog         REQUIRED)
 find_package(arinc661-core  REQUIRED)
 
-j661_system_headers(spdlog boost_headers boost_asio)
+cxx661_system_headers(spdlog boost_headers boost_asio)
 
-j661_add_library(arinc661_net ARINC661_NET
+cxx661_add_library(arinc661_net ARINC661_NET
     ALIAS arinc661::net
     STRICT
     include/arinc661/net/export.h
@@ -29,6 +29,6 @@ target_link_libraries(arinc661_net PUBLIC
     Threads::Threads
     spdlog::spdlog)
 
-if(J661_BUILD_TESTS)
+if(CXX661_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

@@ -323,7 +323,7 @@ void loadDefinition(const CommonConfig& common, const std::vector<fs::path>& def
         for (const auto& e : loaded.errors) result.error(e);
         for (const auto& w : loaded.warnings) {
             if (common.warnForUndefAttrs) result.warning(w);
-            else log::get("j661.core")->debug("{}", w);
+            else log::get("cxx661.core")->debug("{}", w);
         }
     }
     def.fixParents();

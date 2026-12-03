@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string_view>
 
 #include <spdlog/sinks/base_sink.h>
@@ -14,12 +15,12 @@
 namespace arinc661::log {
 
 /// Logger names used across the libraries.
-inline constexpr std::string_view server = "j661.server";
-inline constexpr std::string_view net = "j661.net";
-inline constexpr std::string_view protocol = "j661.protocol";
-inline constexpr std::string_view render = "j661.render";
-inline constexpr std::string_view client = "j661.client";
-inline constexpr std::string_view editor = "j661.editor";
+inline constexpr std::string_view server = "cxx661.server";
+inline constexpr std::string_view net = "cxx661.net";
+inline constexpr std::string_view protocol = "cxx661.protocol";
+inline constexpr std::string_view render = "cxx661.render";
+inline constexpr std::string_view client = "cxx661.client";
+inline constexpr std::string_view editor = "cxx661.editor";
 
 /// Creates (or returns) a named logger. Before `configure()` the loggers
 /// keep their records in memory; `configure()` moves them to the real sinks

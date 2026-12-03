@@ -1,4 +1,4 @@
-// j661-server: ARINC 661 CDS simulator. Shows the layers of the Definition
+// cxx661-server: ARINC 661 CDS simulator. Shows the layers of the Definition
 // Files in display windows (OpenGL) and applies the commands the User
 // Applications send; the console holds the connection panel and the logger.
 #include <cstdio>
@@ -24,7 +24,7 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
     std::optional<ServerConfig> config = config::loadServer(configPath, result);
     if (!config.has_value()) {
         for (const auto& error : result.errors) {
-            std::fprintf(stderr, "j661-server: %s\n", error.c_str());
+            std::fprintf(stderr, "cxx661-server: %s\n", error.c_str());
         }
         config = config::defaultServer();
     }
@@ -41,7 +41,7 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
 class ServerApp final : public ToolkitApp {
 public:
     ServerApp()
-        : ToolkitApp("j661-server", "config/arincWindowClient1.properties",
+        : ToolkitApp("cxx661-server", "config/arincWindowClient1.properties",
                      [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
     {
     }

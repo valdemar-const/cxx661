@@ -21,12 +21,12 @@ find_package(arinc661-editor-core REQUIRED)   # the command layer, the history, 
 find_package(arinc661-script REQUIRED)        # Lua console of the editor
 find_package(arinc661-rpc    REQUIRED)        # local management server of the editor
 
-j661_system_headers(spdlog wxcore wxbase wxgl wxaui wxadv wxpropgrid)
+cxx661_system_headers(spdlog wxcore wxbase wxgl wxaui wxadv wxpropgrid)
 if(TARGET PkgConfig::GTK3)
-    j661_system_headers(PkgConfig::GTK3)
+    cxx661_system_headers(PkgConfig::GTK3)
 endif()
 
-j661_add_library(arinc661_ui_wx ARINC661_UI_WX
+cxx661_add_library(arinc661_ui_wx ARINC661_UI_WX
     ALIAS arinc661::ui-wx
     include/arinc661/wx/api_panels.h
     include/arinc661/wx/app_support.h

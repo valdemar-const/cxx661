@@ -1,6 +1,6 @@
 // Unit tests of arinc661-core: catalogue, protocol framing, loaders, the
 // run-time and the configuration reader. The sample files of the reference
-// toolkit are used when its distribution is found (J661_DISTRIB).
+// toolkit are used when its distribution is found (CXX661_DISTRIB).
 #include <gtest/gtest.h>
 
 #include <cstdlib>
@@ -23,7 +23,7 @@ namespace {
 
 fs::path distrib()
 {
-    if (const char* env = std::getenv("J661_DISTRIB"); env != nullptr) return env;
+    if (const char* env = std::getenv("CXX661_DISTRIB"); env != nullptr) return env;
     const char* home = std::getenv("HOME");
     if (home == nullptr) return {};
     const fs::path candidate = fs::path(home) / "toolchains/j661fx/bin/distrib";
@@ -103,7 +103,7 @@ const std::string kGraphics = R"(<?xml version="1.0" encoding="UTF-8"?>
 
 fs::path writeTemp(const fs::path& name, const std::string& content)
 {
-    const fs::path file = fs::temp_directory_path() / "j661-tests" / name;
+    const fs::path file = fs::temp_directory_path() / "cxx661-tests" / name;
     fs::create_directories(file.parent_path());
     std::ofstream out(file, std::ios::binary);
     out << content;

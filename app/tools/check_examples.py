@@ -73,8 +73,8 @@ def run(editor: Editor, source: str) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="check the examples of README.md against the running editor")
-    parser.add_argument("--url", default=os.environ.get("J661_RPC_URL", ""))
-    parser.add_argument("--port", default=os.environ.get("J661_PORT", ""))
+    parser.add_argument("--url", default=os.environ.get("CXX661_RPC_URL", ""))
+    parser.add_argument("--port", default=os.environ.get("CXX661_PORT", ""))
     parser.add_argument("--readme", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "README.md"))
     args = parser.parse_args()
     url = args.url or (f"http://127.0.0.1:{args.port}" if args.port else "http://127.0.0.1:8661")

@@ -1,4 +1,4 @@
-// j661-editor: the Definition File editor. Edits the layers and widgets of
+// cxx661-editor: the Definition File editor. Edits the layers and widgets of
 // the ARINC 661 XML Definition Files with a tree, a property table and a
 // graphical panel; starts the server and the client on the edited file.
 #include <cstdio>
@@ -39,7 +39,7 @@ wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& c
 class EditorApp final : public ToolkitApp {
 public:
     EditorApp()
-        : ToolkitApp("j661-editor", "config/arincWindowClient1.properties",
+        : ToolkitApp("cxx661-editor", "config/arincWindowClient1.properties",
                      [this](const StartupOptions& s) { return makeFrame(s, configPath()); })
     {
     }

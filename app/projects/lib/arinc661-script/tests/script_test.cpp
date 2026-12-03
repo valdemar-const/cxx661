@@ -665,10 +665,10 @@ TEST(ScriptRuntimeTest, ABlockedMainThreadAnswersATimeoutAndNothingDangles)
 TEST_F(ScriptTest, EveryExampleRunsOnANewDfAndOnTheSample)
 {
     // the sample is copied into the base directory: df.save in an example must not touch the repository
-    session->setBaseDirectory(fs::temp_directory_path() / "j661-script-examples");
+    session->setBaseDirectory(fs::temp_directory_path() / "cxx661-script-examples");
     session->allowDirectory(session->baseDirectory());
     fs::create_directories(session->baseDirectory() / "sampleFiles");
-    fs::copy_file(fs::path(J661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml", session->baseDirectory() / "sampleFiles" / "ARINC_WidgetSet1.xml",
+    fs::copy_file(fs::path(CXX661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml", session->baseDirectory() / "sampleFiles" / "ARINC_WidgetSet1.xml",
                   fs::copy_options::overwrite_existing);
     session->screenshotProvider = [](ScreenshotRequest&, std::string& png, int& width, int& height, std::string&, std::vector<Warning>*) {
         png = "png";
@@ -711,8 +711,8 @@ TEST_F(ScriptTest, EveryExampleRunsOnANewDfAndOnTheSample)
 TEST_F(ScriptTest, DescribedKeysAreTheKeysTheCommandsAnswer)
 {
     // df.open in its example opens the sample of the repository (read only)
-    session->setBaseDirectory(fs::path(J661_APP_DIR));
-    session->allowDirectory(fs::path(J661_APP_DIR) / "sampleFiles");
+    session->setBaseDirectory(fs::path(CXX661_APP_DIR));
+    session->allowDirectory(fs::path(CXX661_APP_DIR) / "sampleFiles");
     ok("df.new");
     ok("widget.add", object({{"type", "A661_PUSH_BUTTON"}}));
     int mismatches = 0;
@@ -767,10 +767,10 @@ TEST_F(ScriptTest, TheExamplesOfHelloAndOfTheGraphicsTablesRun)
     // the graphics of the toolkit (the definition of the test has no graphics file)
     definition.graphics.applyDefaults();
     // the sample is copied into the base directory: nothing of the repository is touched
-    session->setBaseDirectory(fs::temp_directory_path() / "j661-script-examples-tables");
+    session->setBaseDirectory(fs::temp_directory_path() / "cxx661-script-examples-tables");
     session->allowDirectory(session->baseDirectory());
     fs::create_directories(session->baseDirectory() / "sampleFiles");
-    fs::copy_file(fs::path(J661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml", session->baseDirectory() / "sampleFiles" / "ARINC_WidgetSet1.xml",
+    fs::copy_file(fs::path(CXX661_APP_DIR) / "sampleFiles" / "ARINC_WidgetSet1.xml", session->baseDirectory() / "sampleFiles" / "ARINC_WidgetSet1.xml",
                   fs::copy_options::overwrite_existing);
     session->screenshotProvider = [](ScreenshotRequest&, std::string& png, int& width, int& height, std::string&, std::vector<Warning>*) {
         png = "png";

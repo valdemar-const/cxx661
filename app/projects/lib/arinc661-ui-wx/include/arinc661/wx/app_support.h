@@ -247,7 +247,7 @@ private:
     int ticks_{0};
     bool screenshotDone_{false};
     bool shown_{false};
-    // J661_GTK_DUMP=<file>: diagnostic dump of the native widgets (GTK only)
+    // CXX661_GTK_DUMP=<file>: diagnostic dump of the native widgets (GTK only)
     wxTimer dumpTimer_;
     std::string dumpFile_;
     // the arrangement the window was built with (put back by "Reset layout")

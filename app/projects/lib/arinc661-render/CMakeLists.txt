@@ -12,9 +12,9 @@ find_package(glm            REQUIRED)
 find_package(arinc661-gl    REQUIRED)
 find_package(arinc661-core  REQUIRED)
 
-j661_system_headers(spdlog glm glm-header-only)
+cxx661_system_headers(spdlog glm glm-header-only)
 
-j661_add_library(arinc661_render ARINC661_RENDER
+cxx661_add_library(arinc661_render ARINC661_RENDER
     ALIAS arinc661::render
     STRICT
     include/arinc661/render/export.h

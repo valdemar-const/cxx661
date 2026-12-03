@@ -157,7 +157,11 @@ bool TcpServerTransport::start(std::string& error)
         }
         acceptor_ = std::make_unique<tcp::acceptor>(io_);
         acceptor_->open(tcp::v4());
+#ifndef _WIN32
+        // On Windows SO_REUSEADDR lets a second listener bind the same port:
+        // a busy port would go unnoticed.
         acceptor_->set_option(tcp::acceptor::reuse_address(true));
+#endif
         acceptor_->bind(tcp::endpoint(address, config_.inputPort), ec);
         if (ec) {
             error = "cannot listen on " + describe() + ": " + ec.message();

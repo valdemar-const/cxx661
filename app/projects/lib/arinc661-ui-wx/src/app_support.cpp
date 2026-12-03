@@ -228,9 +228,9 @@ bool ToolkitApp::OnInit()
 {
     wxInitAllImageHandlers();
     SetAppName(wxString::FromUTF8(programName_));
-    SetVendorName("j661");
-    // settings of the toolkit: pane layouts, recent files (wxFileConfig: ~/.j661, the registry on Windows)
-    wxConfigBase::Set(new wxConfig("j661"));
+    SetVendorName("cxx661");
+    // settings of the toolkit: pane layouts, recent files (wxFileConfig: ~/.cxx661, the registry on Windows)
+    wxConfigBase::Set(new wxConfig("cxx661"));
     const StartupOptions startup = parseCommandLine(argc, argv);
     if (!startup.error.empty()) {
         wxMessageBox(wxString::FromUTF8(startup.error), wxString::FromUTF8(programName_), wxOK | wxICON_ERROR);
@@ -294,7 +294,7 @@ void showAbout(wxWindow* parent, const std::string& program)
                         ", OpenGL 3.3 Core profile through glad (reentrant GladGLContext).");
     info.SetCopyright("ARINC 661 is a specification of Aeronautical Radio, Inc.");
     info.SetIcon(icons::display());
-    info.AddDeveloper("j661 C++ port");
+    info.AddDeveloper("cxx661 C++ port");
     wxAboutBox(info, parent);
 }
 
@@ -345,8 +345,8 @@ bool AuiFrame::show()
     }
     shown_ = true;
     onShown();
-    // J661_GTK_DUMP=<file>: diagnostic dump of the native widget tree two seconds later
-    if (const char* dump = std::getenv("J661_GTK_DUMP"); dump != nullptr && *dump != '\0') {
+    // CXX661_GTK_DUMP=<file>: diagnostic dump of the native widget tree two seconds later
+    if (const char* dump = std::getenv("CXX661_GTK_DUMP"); dump != nullptr && *dump != '\0') {
         dumpFile_ = dump;
         dumpTimer_.StartOnce(2000);
     }
@@ -620,7 +620,7 @@ bool AuiFrame::saveAllWindowsPicture(const std::filesystem::path& file)
         for (AuiFrame* frame : shown) {
             wxImage part = captureWindow(frame);
             if (!part.IsOk()) continue;
-            log::get("j661.ui")->info("window '{}' {}x{}", frame->GetTitle().ToStdString(), part.GetWidth(),
+            log::get("cxx661.ui")->info("window '{}' {}x{}", frame->GetTitle().ToStdString(), part.GetWidth(),
                                       part.GetHeight());
             parts.push_back(std::move(part));
             offsets.push_back(x);
@@ -638,7 +638,7 @@ bool AuiFrame::saveAllWindowsPicture(const std::filesystem::path& file)
             ok = picture.SaveFile(wxString::FromUTF8(file.string()), wxBITMAP_TYPE_PNG);
         }
     }
-    log::get("j661.ui")->info("screenshot {}: {} ({} window(s))", ok ? "saved" : "FAILED", file.string(), shown.size());
+    log::get("cxx661.ui")->info("screenshot {}: {} ({} window(s))", ok ? "saved" : "FAILED", file.string(), shown.size());
     return ok;
 }
 
@@ -653,7 +653,7 @@ bool AuiFrame::savePicture(const std::filesystem::path& file)
 
 void AuiFrame::onSavePicture(wxCommandEvent&)
 {
-    wxFileDialog dialog(this, "Save a picture of the window", "", "j661.png", "PNG image (*.png)|*.png",
+    wxFileDialog dialog(this, "Save a picture of the window", "", "cxx661.png", "PNG image (*.png)|*.png",
                          wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dialog.ShowModal() != wxID_OK) return;
     if (!savePicture(dialog.GetPath().ToStdString())) {

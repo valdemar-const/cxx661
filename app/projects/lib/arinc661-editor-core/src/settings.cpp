@@ -43,7 +43,7 @@ Value AppSettings::toJson() const
 
 std::string AppSettings::defaultToml()
 {
-    return "# Настройки j661-editor (TOML). Формат .properties оригинала не меняется: этот файл\n"
+    return "# Настройки cxx661-editor (TOML). Формат .properties оригинала не меняется: этот файл\n"
            "# касается только API редактора — локального сервера управления и скриптов Lua.\n"
            "\n"
            "[rpc]\n"
@@ -69,7 +69,7 @@ std::string AppSettings::defaultToml()
 std::string AppSettings::toToml() const
 {
     std::ostringstream out;
-    out << "# Настройки j661-editor (TOML): локальный сервер управления ([rpc]) и скрипты ([script]).\n\n";
+    out << "# Настройки cxx661-editor (TOML): локальный сервер управления ([rpc]) и скрипты ([script]).\n\n";
     out << "[rpc]\n";
     out << "enabled = " << (rpc.enabled ? "true" : "false") << "\n";
     out << "host = \"" << rpc.host << "\"\n";
@@ -159,7 +159,7 @@ bool AppSettings::save(const std::filesystem::path& path, std::string& error) co
 
 std::filesystem::path AppSettings::defaultPath()
 {
-    if (const char* env = std::getenv("J661_SETTINGS"); env != nullptr && *env != '\0') return std::filesystem::path(env);
+    if (const char* env = std::getenv("CXX661_SETTINGS"); env != nullptr && *env != '\0') return std::filesystem::path(env);
     std::filesystem::path base;
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && *xdg != '\0') {
         base = std::filesystem::path(xdg);
@@ -170,7 +170,7 @@ std::filesystem::path AppSettings::defaultPath()
     } else {
         return {};
     }
-    return base / "j661" / "settings.toml";
+    return base / "cxx661" / "settings.toml";
 }
 
 AppSettings AppSettings::loadDefault(std::string& error)

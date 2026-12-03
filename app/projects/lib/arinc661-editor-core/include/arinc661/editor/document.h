@@ -73,7 +73,7 @@ using ScreenshotProvider = std::function<bool(ScreenshotRequest&, std::string& p
 
 /// Identity the API reports in hello().
 struct ApiInfo {
-    std::string name{"j661-editor"};
+    std::string name{"cxx661-editor"};
     std::string version;
     std::string url; // "http://127.0.0.1:8661" (empty when the server is off)
 };

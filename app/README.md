@@ -1,4 +1,4 @@
-# j661 — инструментарий ARINC 661 на C++23
+# cxx661 — инструментарий ARINC 661 на C++23
 
 Это порт Java-инструментария ARINC 661 (`~/toolchains/j661fx`, j661 1.8.3b4) на современный
 C/C++ стек. В нём три программы. **Сервер** — симулятор CDS, системы отображения кабины.
@@ -16,7 +16,7 @@ C/C++ стек. В нём три программы. **Сервер** — сим
 | `projects/lib/arinc661-script` | **Lua внутри редактора**: каждая команда — Lua-функция с тем же именем; песочница без os/io/require/load/debug/package, лимиты инструкций (точный счётчик), времени и памяти; команды уходят в основной поток через очередь, таймаут отвечает ошибкой с подсказкой | Lua 5.4.9 (официальный архив tar, свой рецепт), sol2 3.5.0 |
 | `projects/lib/arinc661-rpc` | **локальный сервер управления**: JSON-RPC 2.0 over HTTP на 127.0.0.1 (hello, help, describe, eval_script с keep_changes, screenshot с rect/scale и любая команда по имени) | Boost.Asio, nlohmann_json |
 | `projects/lib/arinc661-ui-wx` | окна, панели, область рисования `wxGLCanvas`, растеризация текста и картинок через wxWidgets; панели History и Console, диалог настроек | wxWidgets 3.3.4 |
-| `projects/bin/j661-server`, `j661-client`, `j661-editor` | тонкие `main.cpp`: конфигурация → окно | — |
+| `projects/bin/cxx661-server`, `cxx661-client`, `cxx661-editor` | тонкие `main.cpp`: конфигурация → окно | — |
 
 Компилятор — **gcc 15** (`~/toolchains/gcc-15.1.0-x86_64`), стандарты **C++23 / C17**.
 Зависимости приходят через **cpm** (`build/cmake/modules/3rdparty/deps.toml`).
@@ -25,7 +25,7 @@ C/C++ стек. В нём три программы. **Сервер** — сим
 ## Структура
 
 ```
-CMakeLists.txt                  project(j661) → include(build/cmake/main.cmake)
+CMakeLists.txt                  project(cxx661) → include(build/cmake/main.cmake)
 build/cmake/main.cmake          подключает bootstrap и добавляет все подпроекты
 build/cmake/bootstrap.cmake     стандарты, cpm-движок, Find-модули, хелперы целей
 build/cmake/modules/            Find<arinc661-*>.cmake для своих библиотек
@@ -47,7 +47,7 @@ tools/gen_widget_catalog.py     генератор каталога виджет
 можно собрать отдельно:
 
 ```sh
-cmake -S projects/bin/j661-server -B out/server -G Ninja && cmake --build out/server
+cmake -S projects/bin/cxx661-server -B out/server -G Ninja && cmake --build out/server
 ```
 
 ## Сборка
@@ -67,7 +67,7 @@ cmake --build out/default
 ctest --test-dir out/default --output-on-failure    # модульные тесты (GoogleTest)
 ```
 
-Результат: `out/<preset>/bin/j661-server`, `j661-client`, `j661-editor`.
+Результат: `out/<preset>/bin/cxx661-server`, `cxx661-client`, `cxx661-editor`.
 
 Windows (x64 Native Tools Command Prompt для MSVC): `cmake --preset msvc && cmake --build --preset msvc`;
 GTK там не нужен (порт wxMSW). В `CMakePresets.json` можно задать компилятор через
@@ -97,10 +97,10 @@ sol2 3.5.0 (`cpm add`, заголовочный, MIT). Lua 5.4.9 — офици�
 ## Запуск
 
 ```sh
-out/gcc-15/bin/j661-server                                   # config/arincWindowClient1.properties
-out/gcc-15/bin/j661-client                                   # та же конфигурация
-out/gcc-15/bin/j661-editor                                   # пустой редактор
-out/gcc-15/bin/j661-editor sampleFiles/ARINC_WidgetSet1.xml # открыть DF
+out/gcc-15/bin/cxx661-server                                   # config/arincWindowClient1.properties
+out/gcc-15/bin/cxx661-client                                   # та же конфигурация
+out/gcc-15/bin/cxx661-editor                                   # пустой редактор
+out/gcc-15/bin/cxx661-editor sampleFiles/ARINC_WidgetSet1.xml # открыть DF
 ```
 
 Если параметр `--config` не задан, программа берёт `config/arincWindowClient1.properties` из рабочей папки
@@ -175,7 +175,7 @@ python3 tools/gen_widget_catalog.py \
 
 ## Слой команд, Lua, локальный сервер управления, MCP
 
-Редактор `j661-editor` при запуске открывает локальный порт (если `[rpc].enabled`) и пишет
+Редактор `cxx661-editor` при запуске открывает локальный порт (если `[rpc].enabled`) и пишет
 адрес в панель Output, на страницу приветствия и в строку состояния. Человек (панель Console),
 Lua-скрипты и агенты — MCP-шим и `curl` — используют **один API** — реестр команд над открытым DF.
 Меню и мышь редактора ходят через тот же реестр. Поэтому любое изменение попадает в одну историю.
@@ -303,13 +303,13 @@ curl -s -X POST http://127.0.0.1:8661/ -H 'Content-Type: application/json' \
 stdio и передаёт все вызовы на порт редактора. Инструменты: `eval_script` (`source`, `name?`,
 `keep_changes?`), `help`, `describe`, `screenshot` (`layer`, `rect`, `scale`; ответ — текст JSON и
 картинка PNG). В `initialize` он возвращает то же приветствие в поле `instructions`. Адрес задают
-аргументом `--port`/`--url` или переменной `J661_RPC_URL`/`J661_PORT` (по умолчанию
-`http://127.0.0.1:8661`). Токен — `--token`/`J661_TOKEN`.
+аргументом `--port`/`--url` или переменной `CXX661_RPC_URL`/`CXX661_PORT` (по умолчанию
+`http://127.0.0.1:8661`). Токен — `--token`/`CXX661_TOKEN`.
 
 Подключение к opencode (кнопка «Copy MCP config» в Edit → Settings копирует готовую запись):
 
 ```sh
-opencode mcp add j661-editor --global -- python3 /путь/к/app/tools/mcp-shim/mcp_shim.py --port 8661
+opencode mcp add cxx661-editor --global -- python3 /путь/к/app/tools/mcp-shim/mcp_shim.py --port 8661
 opencode mcp list
 ```
 
@@ -320,7 +320,7 @@ opencode mcp list
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
-      "j661-editor": {
+      "cxx661-editor": {
         "type": "local",
         "command": ["python3", "/путь/к/app/tools/mcp-shim/mcp_shim.py", "--port", "8661"],
         "protocol": "legacy"
@@ -485,8 +485,8 @@ type, description, optional?}]`), `describe()` без аргумента — о�
 
 ### 9. Настройки
 
-Настройки лежат в `<config>/j661/settings.toml` (XDG_CONFIG_HOME / APPDATA; переменная
-`J661_SETTINGS` заменяет путь). Формат `.properties` оригинала тот же. Edit → Settings открывает
+Настройки лежат в `<config>/cxx661/settings.toml` (XDG_CONFIG_HOME / APPDATA; переменная
+`CXX661_SETTINGS` заменяет путь). Формат `.properties` оригинала тот же. Edit → Settings открывает
 диалог с этими полями и кнопкой «Copy MCP config».
 
 ```toml
@@ -519,9 +519,9 @@ call_timeout_ms = 5000
 Самопроверки без экрана пишут каждую строку в Output и на стандартный вывод:
 
 ```sh
-J661_SMOKE=rpc      out/default/bin/j661-editor --screenshot shots/rpc.png
-J661_SMOKE=feedback out/default/bin/j661-editor --screenshot shots/feedback.png
-J661_SMOKE=layout   out/default/bin/j661-editor --screenshot shots/layout.png
+CXX661_SMOKE=rpc      out/default/bin/cxx661-editor --screenshot shots/rpc.png
+CXX661_SMOKE=feedback out/default/bin/cxx661-editor --screenshot shots/feedback.png
+CXX661_SMOKE=layout   out/default/bin/cxx661-editor --screenshot shots/layout.png
 ```
 
 Скрипт `tools/check_examples.py` проверяет примеры README и приветствия (`hello` → `data.start`).
@@ -550,7 +550,7 @@ python3 tools/check_examples.py --port 8661     # каждый пример на
 
 Craft Anything автоматически собирает и проверяет только Cargo-проекты. Поэтому рядом лежат
 `Cargo.toml`, `build.rs` и `src/main.rs`. `cargo build` вызывает CMake (gcc-15, если он есть) и
-собирает `out/default/bin/*`. Исполняемый файл `j661` запускает настоящий `j661-server` и передаёт
+собирает `out/default/bin/*`. Исполняемый файл `cxx661` запускает настоящий `cxx661-server` и передаёт
 ему все аргументы (также `--screenshot`). Сам порт — чистый CMake/cpm; мостик можно удалить
 без последствий для проекта.
 
@@ -600,11 +600,11 @@ Craft Anything автоматически собирает и проверяет
   Настройки TOML с диалогом и кнопкой «Copy MCP config». MCP-шим на Python для агентов
   (`tools/mcp-shim/mcp_shim.py`).
 * Редактор помнит раскладку панелей (wxAUI, живое изменение размеров, прозрачная подсказка при
-  перетаскивании) между запусками (`~/.config/j661.conf` на Linux, в реестре на Windows).
+  перетаскивании) между запусками (`~/.config/cxx661.conf` на Linux, в реестре на Windows).
   View → Reset layout сразу возвращает расположение по умолчанию. Каждая панель имеет
   постоянное имя, также центральная (вкладки DF редактора, элемент клиента). Поэтому старая
   раскладка не прячет панель, которой в ней нет. Самопроверка:
-  `J661_SMOKE=layout j661-editor --screenshot x.png` пишет в Output «layout restored: … =true»
+  `CXX661_SMOKE=layout cxx661-editor --screenshot x.png` пишет в Output «layout restored: … =true»
   (восстановление раскладки, запись без центральной панели, сброс).
 
 ## Отличия от оригинала и открытые вопросы

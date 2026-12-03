@@ -13,9 +13,9 @@ find_package(arinc661-core  REQUIRED)
 find_package(arinc661-editor-core REQUIRED)
 find_package(arinc661-script REQUIRED)         # eval_script runs the same Lua runtime as the console
 
-j661_system_headers(boost_headers boost_asio)
+cxx661_system_headers(boost_headers boost_asio)
 
-j661_add_library(arinc661_rpc ARINC661_RPC
+cxx661_add_library(arinc661_rpc ARINC661_RPC
     ALIAS arinc661::rpc
     STRICT
     include/arinc661/rpc/api.h
@@ -33,6 +33,6 @@ target_link_libraries(arinc661_rpc PUBLIC
     Boost::asio
     Threads::Threads)
 
-if(J661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+if(CXX661_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
     add_subdirectory(tests)
 endif()

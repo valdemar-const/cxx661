@@ -58,14 +58,14 @@ struct AppSettings {
     /// Reads `file` (missing: the defaults, no error); `error` tells what is wrong in the file.
     [[nodiscard]] static AppSettings load(const std::filesystem::path& file, std::string& error);
     /// Reads the default file of the user (see defaultPath()), or the file named by the
-    /// J661_SETTINGS environment variable.
+    /// CXX661_SETTINGS environment variable.
     [[nodiscard]] static AppSettings loadDefault(std::string& error);
     bool save(const std::filesystem::path& file, std::string& error) const;
     bool save(std::string& error) const { return save(file, error); }
     [[nodiscard]] std::string toToml() const;
     /// The TOML text of a fresh settings file (written when the file does not exist yet).
     [[nodiscard]] static std::string defaultToml();
-    /// <user config dir>/j661/settings.toml (XDG_CONFIG_HOME / APPDATA), or J661_SETTINGS.
+    /// <user config dir>/cxx661/settings.toml (XDG_CONFIG_HOME / APPDATA), or CXX661_SETTINGS.
     [[nodiscard]] static std::filesystem::path defaultPath();
     /// Directories scripts may use, made absolute (relative to the settings file's directory).
     [[nodiscard]] std::vector<std::filesystem::path> scriptDirectories() const;

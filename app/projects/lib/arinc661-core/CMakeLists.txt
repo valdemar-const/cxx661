@@ -11,9 +11,9 @@ find_package(spdlog       REQUIRED)
 find_package(pugixml      REQUIRED)
 find_package(tomlplusplus REQUIRED)
 
-j661_system_headers(spdlog pugixml tomlplusplus)
+cxx661_system_headers(spdlog pugixml tomlplusplus)
 
-j661_add_library(arinc661_core ARINC661_CORE
+cxx661_add_library(arinc661_core ARINC661_CORE
     ALIAS arinc661::core
     STRICT
     include/arinc661/core/catalog_data.h
@@ -44,6 +44,6 @@ target_link_libraries(arinc661_core PUBLIC
     pugixml::pugixml
     tomlplusplus::tomlplusplus)
 
-if(J661_BUILD_TESTS)
+if(CXX661_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

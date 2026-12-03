@@ -315,7 +315,7 @@ Value helloJson(const CommandRegistry& registry, const EditorSession& session)
     out["name"] = session.apiInfo.name;
     out["version"] = session.apiInfo.version;
     out["url"] = session.apiInfo.url;
-    out["what"] = "Редактор Definition Files ARINC 661 (j661). Один API для человека, Lua-скриптов и агентов: команды над открытым DF.";
+    out["what"] = "Редактор Definition Files ARINC 661 (cxx661). Один API для человека, Lua-скриптов и агентов: команды над открытым DF.";
     out["df"] = "DF — XML-файл ARINC 661: a661_df → a661_layer (идентификатор, приложение, контекст, размер в 1/100 мм) → "
                 "виджеты a661_widget с параметрами. Имена и допустимые значения параметров — в каталоге: describe(\"A661_PUSH_BUTTON\").";
     JsonArray how;
@@ -709,7 +709,7 @@ void registerScreenshotCommands(CommandRegistry& registry)
                      if (layer == nullptr) return failure;
                      if (!session.screenshotProvider) {
                          CommandResult r = CommandResult::failure("UNAVAILABLE", "снимок недоступен: у приложения нет окна предпросмотра",
-                                                                  "снимки делает открытый редактор: j661-editor");
+                                                                  "снимки делает открытый редактор: cxx661-editor");
                          return r;
                      }
                      ScreenshotRequest request;

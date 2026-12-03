@@ -12,64 +12,64 @@
 namespace arinc661::wxui::icons {
 
 /// Line icon in the text colour of the theme.
-#define J661_ICON(name)                                                                                               \
+#define CXX661_ICON(name)                                                                                               \
     ARINC661_UI_WX_API wxBitmapBundle name();                                                                         \
     /** Same icon with an explicit stroke colour ("#rrggbb"). */                                                     \
     ARINC661_UI_WX_API wxBitmapBundle name(const wxString& colour);
 
 // files
-J661_ICON(fileNew)
-J661_ICON(fileOpen)
-J661_ICON(fileSave)
-J661_ICON(fileSaveAs)
-J661_ICON(document)
-J661_ICON(snapshot)
-J661_ICON(close)
+CXX661_ICON(fileNew)
+CXX661_ICON(fileOpen)
+CXX661_ICON(fileSave)
+CXX661_ICON(fileSaveAs)
+CXX661_ICON(document)
+CXX661_ICON(snapshot)
+CXX661_ICON(close)
 // editing
-J661_ICON(undo)
-J661_ICON(redo)
-J661_ICON(trash)
-J661_ICON(plus)
-J661_ICON(minus)
-J661_ICON(erase)
-J661_ICON(search)
-J661_ICON(filter)
+CXX661_ICON(undo)
+CXX661_ICON(redo)
+CXX661_ICON(trash)
+CXX661_ICON(plus)
+CXX661_ICON(minus)
+CXX661_ICON(erase)
+CXX661_ICON(search)
+CXX661_ICON(filter)
 // view
-J661_ICON(zoomIn)
-J661_ICON(zoomOut)
-J661_ICON(zoomFit)
-J661_ICON(grid)
-J661_ICON(snap)
-J661_ICON(visible)
-J661_ICON(refresh)
+CXX661_ICON(zoomIn)
+CXX661_ICON(zoomOut)
+CXX661_ICON(zoomFit)
+CXX661_ICON(grid)
+CXX661_ICON(snap)
+CXX661_ICON(visible)
+CXX661_ICON(refresh)
 // panels
-J661_ICON(layers)
-J661_ICON(widgets)
-J661_ICON(container)
-J661_ICON(interactive)
-J661_ICON(graphic)
-J661_ICON(map)
-J661_ICON(properties)
-J661_ICON(console)
-J661_ICON(settings)
-J661_ICON(display)
+CXX661_ICON(layers)
+CXX661_ICON(widgets)
+CXX661_ICON(container)
+CXX661_ICON(interactive)
+CXX661_ICON(graphic)
+CXX661_ICON(map)
+CXX661_ICON(properties)
+CXX661_ICON(console)
+CXX661_ICON(settings)
+CXX661_ICON(display)
 // runtime
-J661_ICON(play)
-J661_ICON(stop)
-J661_ICON(connect)
-J661_ICON(disconnect)
-J661_ICON(send)
-J661_ICON(server)
-J661_ICON(client)
-J661_ICON(saveFile)
+CXX661_ICON(play)
+CXX661_ICON(stop)
+CXX661_ICON(connect)
+CXX661_ICON(disconnect)
+CXX661_ICON(send)
+CXX661_ICON(server)
+CXX661_ICON(client)
+CXX661_ICON(saveFile)
 // levels
-J661_ICON(info)
-J661_ICON(warning)
-J661_ICON(error)
-J661_ICON(debug)
-J661_ICON(ok)
+CXX661_ICON(info)
+CXX661_ICON(warning)
+CXX661_ICON(error)
+CXX661_ICON(debug)
+CXX661_ICON(ok)
 
-#undef J661_ICON
+#undef CXX661_ICON
 
 /// Rasterizes an SVG icon with the given stroke colour; `body` holds the
 /// shapes of a 24x24 icon. Public for the panes that need their own glyphs.

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn toolchain() -> Option<(PathBuf, PathBuf)> {
-    if let Ok(root) = env::var("J661_GCC_ROOT") {
+    if let Ok(root) = env::var("CXX661_GCC_ROOT") {
         let root = PathBuf::from(root);
         let cc = root.join("bin").join("gcc");
         let cxx = root.join("bin").join("g++");
@@ -54,9 +54,9 @@ fn main() {
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "4".to_string());
     run(Command::new("cmake").args(["--build", build_dir.to_str().unwrap(), "-j", &jobs]));
 
-    println!("cargo:rustc-env=J661_PROGRAM_DIR={}", build_dir.join("bin").display());
+    println!("cargo:rustc-env=CXX661_PROGRAM_DIR={}", build_dir.join("bin").display());
     println!("cargo:rerun-if-changed=CMakeLists.txt");
     println!("cargo:rerun-if-changed=build/cmake");
     println!("cargo:rerun-if-changed=projects");
-    println!("cargo:rerun-if-env-changed=J661_GCC_ROOT");
+    println!("cargo:rerun-if-env-changed=CXX661_GCC_ROOT");
 }

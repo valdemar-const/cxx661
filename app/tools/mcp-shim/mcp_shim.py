@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MCP shim of the j661 editor: speaks MCP over stdio and forwards every tool
+"""MCP shim of the cxx661 editor: speaks MCP over stdio and forwards every tool
 call to the local management server of the editor (JSON-RPC 2.0 over HTTP on
 127.0.0.1). Standard library only.
 
@@ -9,8 +9,8 @@ API without a manual: the hints in every answer ("did you mean", "call next")
 come from the editor itself.
 
 Address: --port N (host 127.0.0.1), --url http://host:port, or the environment
-J661_RPC_URL / J661_PORT; default http://127.0.0.1:8661. Token: --token or
-J661_TOKEN (the [rpc] token of the editor settings; empty by default).
+CXX661_RPC_URL / CXX661_PORT; default http://127.0.0.1:8661. Token: --token or
+CXX661_TOKEN (the [rpc] token of the editor settings; empty by default).
 
 Protocol: JSON-RPC 2.0 messages, one per line (the stdio transport of MCP).
 """
@@ -30,7 +30,7 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 TOOLS = [
     {
         "name": "eval_script",
-        "description": ("Run a Lua 5.4 script inside the j661 editor over the opened Definition File. Every command of the "
+        "description": ("Run a Lua 5.4 script inside the cxx661 editor over the opened Definition File. Every command of the "
                         "API is a Lua function with the same name: df.open{path=\"sampleFiles/ARINC_WidgetSet1.xml\"}, df.new{}, "
                         "layers.list{}, widgets.tree{}, widget.add{type=\"A661_PUSH_BUTTON\"} (no layer: the shown layer is taken), "
                         "param.set{widget=<id>, name=\"LabelString\", value=\"Hi\"}, param.set{widget=<id>, name=\"ColorIndex\", "
@@ -89,7 +89,7 @@ TOOLS = [
 ]
 
 INSTRUCTIONS = (
-    "j661-editor: the ARINC 661 Definition File editor with one API for people, Lua scripts and agents. "
+    "cxx661-editor: the ARINC 661 Definition File editor with one API for people, Lua scripts and agents. "
     "The tools eval_script, help, describe and screenshot forward to the editor's local management server. "
     "Start with describe() (overview) or eval_script('return hello().data.start'); every answer carries "
     "`next` (likely calls) and, on errors, `hint` and `suggest` ('did you mean'); `warnings` tell what did not apply. "
@@ -105,10 +105,10 @@ def resolve_url(args: argparse.Namespace) -> str:
         return args.url.rstrip("/")
     if args.port:
         return f"http://127.0.0.1:{args.port}"
-    env_url = os.environ.get("J661_RPC_URL")
+    env_url = os.environ.get("CXX661_RPC_URL")
     if env_url:
         return env_url.rstrip("/")
-    env_port = os.environ.get("J661_PORT")
+    env_port = os.environ.get("CXX661_PORT")
     if env_port:
         return f"http://127.0.0.1:{env_port}"
     return DEFAULT_URL
@@ -142,7 +142,7 @@ class EditorClient:
         except urllib.error.URLError as error:
             return {"ok": False, "code": "UNAVAILABLE",
                     "message": f"the editor does not answer at {self.url}: {error.reason}",
-                    "hint": "start j661-editor (its local server opens the port written in the Output pane) or set --url/--port"}
+                    "hint": "start cxx661-editor (its local server opens the port written in the Output pane) or set --url/--port"}
         if "error" in answer:
             err = answer["error"]
             return {"ok": False, "code": "JSONRPC", "message": err.get("message", "error"), "data": err.get("data")}
@@ -230,7 +230,7 @@ def serve(client: EditorClient) -> None:
             answer = {
                 "protocolVersion": requested if requested in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0],
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "j661-editor", "version": "1.0.0"},
+                "serverInfo": {"name": "cxx661-editor", "version": "1.0.0"},
                 "instructions": hello_instructions(client),
             }
         elif method == "notifications/initialized" or method == "notifications/cancelled":
@@ -258,13 +258,18 @@ def serve(client: EditorClient) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MCP shim of the j661 editor (stdio -> local management server)")
-    parser.add_argument("--url", help=f"address of the editor's server (default: {DEFAULT_URL} or J661_RPC_URL)")
-    parser.add_argument("--port", type=int, help="port of the editor's server on 127.0.0.1 (or J661_PORT)")
-    parser.add_argument("--token", default=os.environ.get("J661_TOKEN", ""), help="token of [rpc] (or J661_TOKEN)")
+    parser = argparse.ArgumentParser(description="MCP shim of the cxx661 editor (stdio -> local management server)")
+    parser.add_argument("--url", help=f"address of the editor's server (default: {DEFAULT_URL} or CXX661_RPC_URL)")
+    parser.add_argument("--port", type=int, help="port of the editor's server on 127.0.0.1 (or CXX661_PORT)")
+    parser.add_argument("--token", default=os.environ.get("CXX661_TOKEN", ""), help="token of [rpc] (or CXX661_TOKEN)")
     parser.add_argument("--timeout", type=float, default=35.0, help="seconds to wait for one call (scripts may run 2 s)")
     parser.add_argument("--hello", action="store_true", help="print the welcome of the editor and exit")
     args = parser.parse_args()
+    # MCP speaks UTF-8 over the pipes; on Windows they default to the ANSI
+    # code page (cp1251 &c.), and one "→" in an answer would kill the process.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     client = EditorClient(resolve_url(args), args.token, args.timeout)
     if args.hello:
         print(json.dumps(client.call("hello"), ensure_ascii=False, indent=2))
