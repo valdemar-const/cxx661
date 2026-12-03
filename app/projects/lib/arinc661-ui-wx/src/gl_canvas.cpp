@@ -56,7 +56,7 @@ GLADapiproc loadGlFunction(const char* name)
 /// The strings of the context (GL_VERSION / GL_RENDERER) for the log.
 std::string glString(unsigned int name)
 {
-    using GetString = const unsigned char*(APIENTRY*)(unsigned int);
+    using GetString = const unsigned char*(GLAD_API_PTR*)(unsigned int);
     const auto getString = reinterpret_cast<GetString>(loadGlFunction("glGetString"));
     if (getString == nullptr) return "(glGetString is not available)";
     const unsigned char* text = getString(name);
@@ -562,8 +562,6 @@ void LayerCanvas::onCaptureLost(wxMouseCaptureLostEvent&)
 void LayerCanvas::handlePointer(wxMouseEvent& event, CdsRuntime::PointerAction action)
 {
     const wxPoint px = event.GetPosition();
-    int localX = 0;
-    int localY = 0;
     const Layer* layer = layerAt(px);
     const Layer* hitLayer = layer;
     const Widget* hit = nullptr;
