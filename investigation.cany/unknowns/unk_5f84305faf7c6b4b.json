@@ -1,0 +1,20 @@
+{
+  "id": "unk_5f84305faf7c6b4b",
+  "revision": 2,
+  "question": "Did the person see the old values of the button in the build before 607217e, or in the build after it (started by hand or by the bridge after 21:11)?",
+  "severity": "high",
+  "domain": "verification",
+  "status": "resolved",
+  "probes": [
+    "Feed key events through GTK to the rows of a new push button in the current build: if they apply, the report describes the old build",
+    "Ask the person to try the scenario again in the new build"
+  ],
+  "evidence_for": [
+    "CXX661_SMOKE=keys on the build of 607217e plus the self-check: 12 of 17 checks ok, the rows SizeX, SizeY, PosX, PosY and the return to the button among them",
+    "feed.json: the clarification came within a minute after the reply of turn 8"
+  ],
+  "evidence_against": [
+    "No run with a physical keyboard: the events were built by hand and handed to GTK in process"
+  ],
+  "resolution": "The report describes the build before 607217e. In the build of 607217e the scenario as described passes with key and click events handed to the widgets through GTK (CXX661_SMOKE=keys before the fixes of turn 9: the four rows apply, the Panel and the button again show the new values, the canvas follows). That build had two other gaps, now fixed in 9fd7305: a value typed without Enter was refused when the tab changed and was written after the file on Ctrl+S. Whether the person ran the new build before writing is not known and no longer matters for the result; the person has to try the scenario again in the build of 9fd7305."
+}

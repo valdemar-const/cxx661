@@ -1,0 +1,19 @@
+{
+  "id": "unk_58a8962ed59a8b74",
+  "revision": 2,
+  "question": "Which edit did the person mean by 'editing parameters through the property tree does not apply': the read-only rows of a layer (picture-1.png shows the layer grid), a widget parameter typed and then left with a click instead of Enter, or both?",
+  "severity": "medium",
+  "domain": "person-intent",
+  "status": "resolved",
+  "probes": [
+    "Ask the person after the fix whether both cases now behave as expected",
+    "CXX661_SMOKE=grid drives both paths (Enter and selection change) through the real grid events"
+  ],
+  "evidence_for": [
+    "attachments/picture-1.png: the layer 'Default' selected, rows Name, ID, AppliID, Width read-only",
+    "wxWidgets 3.3.4 src/propgrid/propgrid.cpp SendEvent: m_eventObject->HandleWindowEvent(evt); manager.cpp ProcessEvent forwards to the manager; panels.cpp bound the handler on grid_->GetGrid()",
+    "app/shots/grid.png and the 28 lines of CXX661_SMOKE=grid after the fix"
+  ],
+  "evidence_against": [],
+  "resolution": "Both, and a third cause behind them. (1) The rows of a layer were read-only (populateLayerGrid), the picture shows exactly that grid. (2) A value typed in the grid and left with a click instead of Enter was dropped: showWidget()/clear() cleared the grid without CommitChangesFromEditor. (3) The main cause: the wxEVT_PG_CHANGED handler was bound to the inner wxPropertyGrid while wxPropertyGridManager sends the events of its grid to itself, so no edit ever reached the command layer (CXX661_SMOKE=grid failed 14 of 27 checks before the rebinding and passes all 28 after). All three are fixed; layer rows edit through layer.set, widget rows through param.set / widget.rename. What stays unknown is only how the person likes the result: a real-mouse run was not made because the person was working on the machine."
+}

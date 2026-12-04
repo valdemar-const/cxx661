@@ -1,0 +1,20 @@
+{
+  "id": "unk_10285d3d815f0900",
+  "revision": 2,
+  "question": "Does the fixed property grid behave right under a real mouse and keyboard on the person's desktop (Enter, a click elsewhere, the check boxes, the drop-downs), and how does the person like the new share of the Properties pane?",
+  "severity": "medium",
+  "domain": "verification",
+  "status": "open",
+  "probes": [
+    "The person edits SizeX, SizeY, PosX and PosY of a push button in cxx661-editor 9fd7305 and looks at the canvas and at the rows",
+    "A builder with the machine to itself: start the editor with HOME and XDG_CONFIG_HOME on a temporary folder and drive it with XTest (driver sketch in /tmp/.private/novikov_vk/opencode/wx/real_input.py), never while the person works",
+    "CXX661_SMOKE=keys and CXX661_SMOKE=grid stay green after the next changes"
+  ],
+  "evidence_for": [
+    "CXX661_SMOKE=keys: 17 checks ok on the default layout and on the person's saved layout; GdkEventButton and GdkEventKey are handed to the widgets through gtk_main_do_event, so the path is GTK -> wx -> the control -> wxPropertyGrid -> the command layer, as with the hardware (a click opens the editor and selects its text, the digits replace it, Enter commits, Ctrl+S runs the accelerator of the menu)",
+    "CXX661_SMOKE=grid: 32 checks ok"
+  ],
+  "evidence_against": [
+    "No input from the hardware: GDK builds no event state for the handed ones (no double click, no drag of the splitter), the check boxes and the drop-down rows got no check, and the person was at the machine so XTest was not used"
+  ]
+}

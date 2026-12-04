@@ -1,35 +1,28 @@
 # Handoff
 
-DONE (turn 7, 2026-12-01 ~21:20 MSK): request #304 (better agent feedback in the command layer, Lua and MCP shim) is finished and committed. The commit is 2eba22b. Hooks passed after README fixes: 4 long sentences, 4 grammar notes, 17 UTR/spell findings.
+DONE (turn 9, 2026-12-04 ~22:00 MSK): the person's clarification "В моем сценарии не применялась ширина и высота PUSH_BUTTON, а также x,y координата. При смене элемента на другой и обратно на кнопку в property_tree старые значения отображались" is answered and the stage commit is amended: 9fd7305 on master (was 607217e; ahead of github/master by 1, not pushed), 13 files in app/, pre-commit and commit-msg hooks passed.
 
-The previous builder (paused at #310) had implemented items 1-9. This turn verified them live. The probe editor ran off screen on port 8699 via J661_SETTINGS. The turn also closed the gaps found:
+What the report meant (hyp_3 supported, unk_5f84305faf7c6b4b resolved): it describes the build before 607217e, where no edit of the grid reached the command layer. In the build of 607217e the scenario as described already worked, which no one had proved with real key events. The build had two other gaps, found by prediction and confirmed by the new self-check before the fixes: a value typed without Enter was refused when the tab changed ("Not applied: слоя 57 нет в DF 'WidgetSet1'": activateTab switched the current document before the commit) and was written after the file on Ctrl+S (the accelerator ran save() without a commit), so the file lacked it and the document counted as changed.
 
-(a) The feedback smoke now checks the CONTENT of the rect screenshot. It counts 54614 dark pixels of the button label on the layer background. It saves shots/feedback-rect.png next to the window screenshot.
+What changed (app/ only):
+- editor_frame.cpp: activateTab, save, closeTab, saveSnapshot, openFile and the PAGE_CLOSE handler of the notebook commit a typed value first; onPropertyEdited and onLayerEdited name the document of the widget (args document = doc->name); refreshAfterChange updates the title of the page of another tab when the notice belongs to it (a value applied at a switch of the tab, a script naming the document) and returns; smokeKeys = CXX661_SMOKE=keys (17 checks) with the helpers gdkWindowOf, feedKey, feedClick, keysReach, typeKeys, valueCellPoint, colourBounds under __WXGTK__ (stubs elsewhere report "clicks and keys are handed to the widgets only through GTK"); GridCheck has a name and verdict(); create() starts smokeKeys.
+- editor-core builtin_widgets.cpp: param.set, param.get, widget.add, widget.move declare the optional parameter document (their handlers read it since turn 5, but the registry refused it as an unknown key; params.list and the other widget and layer commands already had it). Test ACommandNamesItsDocument added, the signature of widget.add in DescribeWithoutArgumentIsAnOverview updated.
+- panels.cpp: the groups of the widget rows are created in the order Identification, Layout, Appearance, Parameters, an empty group is removed (the Layout rows used to come after Appearance, so in a small pane they sat below the visible rows).
+- cxx661-editor main.cpp: for CXX661_SMOKE=keys the run sets GTK_IM_MODULE=gtk-im-context-simple before GTK starts (an input method of the desktop would take the handed keys for a composition).
+- README: CXX661_SMOKE=keys in the list and a paragraph on it; the Properties paragraph split in two, with the order of the groups and the value without Enter before a switch of the tab and before a save.
+- Commit message: a paragraph about these changes (spell, grammar, UTR: 0 warnings).
 
-(b) smokeRpc uses runSmoke and smokeLayout prints to stdout too. All three smokes are readable headless.
+Verified: ctest 5/5 (38 editor-core tests); CXX661_SMOKE=keys|grid|rpc|feedback|layout ok on the default layout, keys and grid also with CXX661_LAYOUT=@~/.config/cxx661.conf (file untouched, mtime 19:51); tools/check_examples.py "examples ok" against a temporary editor run (started and stopped by PID); cargo build; server and client start with --screenshot; shots/compare.png (the sample, default layout) differs from reference/editor-window.png in 2.0 percent of the pixels (timestamps and rows of the Properties pane): menu bar, tool bar, tree, canvas, Output and Console match. shots/keys.png, shots/keys-canvas.png and shots/person-keys.png show the scenario: the button at 4444, 2500 with the size 3333 x 2222 on the canvas and the rows PosX 4444, PosY 2500, SizeX 3333 in the grid.
 
-(c) Graphics table examples and next pointed at widget 1. That widget is the panel: no ColorIndex, Font or LineStyleIndex. Now tableUseExample() picks a widget of the shown layer with the parameter (label 55 for fonts). Without such a widget it picks a new A661_GP_RECTANGLE, A661_LABEL or A661_GP_LINE. line_styles has no DF parameter in the catalogue, so describe says 'read only' and offers graphics.line_styles{name=...}.
+How the self-check of the keys works (for the next driver): events are built with gdk_event_new and handed to gtk_main_do_event in the main thread; the real display is not touched. A click goes to the GdkWindow of the "connect" widget of the grid (GetConnectWidget(), the pizza inside the GtkScrolledWindow; GetHandle() names the GtkScrolledWindow, whose window is above the rows and ate the first clicks); its coordinates are client coordinates of the grid; the row is brought into view with EnsureVisible and found with HitTest. Keys go to the GdkWindow of the top-level window: GTK hands them to gtk_window_get_focus, so the editor must have the focus (keysReach), which a click on a value gives it (wxPGSelectPropertyFlags::Focus: SetFocus then SelectAll, the typed digits replace the value). A GtkEntry has no GdkWindow of its own in GTK 3: handing a key to gtk_widget_get_window(entry) reaches the wrong widget. Ctrl+S is GDK_KEY_s with GDK_CONTROL_MASK: wx checks the menu accelerators before wxEVT_KEY_DOWN, so save() runs inside the key callback. The hardware keycode comes from gdk_keymap_get_entries_for_keyval (wx reads the layout through it). IM: wx and GTK filter the keys through the input method, so the smoke forces the simple one in main.cpp before GTK starts.
 
-(d) 'у виджета X нет параметра' (param.set/get, widget.add params, describe) now names the types that have it. It puts a representative graphic primitive first (paramTypes()) and gives a working call. No next points back to the dead end.
+Not verified: a run with the hardware (XTest was not used: the person is at the machine; the handed events build no GDK state, so no double click, no drag of the splitter); the check boxes and the drop-down rows under keys; the Windows build (the code under __WXGTK__ is skipped there and the stubs make the keys smoke report what it cannot do).
 
-(e) describe('StyleSet'/'PosX'/'ColorIndex') describes a parameter without a widget type (ParamAny: data.widgets, widget_count).
+Traps added:
+- param.set refused the key document until it was declared in the registry: a handler that reads a parameter needs it in the spec, the test of signatures catches the change (DescribeWithoutArgumentIsAnOverview).
+- A lambda nested in a lambda can capture only what the outer lambda captured: copy the helpers (rows, rowText, shownWidget) into every CallAfter.
+- One header change rebuilds arinc661-ui-wx (about 25 seconds here with 8 jobs, the first build of this turn); several builds of this turn cost 20 to 30 seconds each.
+- GridCheck logs every failure to the Output pane, which opens on the first error: a failing smoke shows the pane and hides the canvas in the screenshot.
 
-(f) tools/check_examples.py also runs hello().data.start on the sample and on a new DF.
-
-Tests: editor-core 37, script 26, rpc 12, core 16, net 2 (ctest 5/5).
-
-Live-verified through JSON-RPC: all hello start calls, README examples, table examples, MCP shim (initialize instructions, tools/list, eval_script errors with hint/suggest/warnings, screenshot image). Verified only programmatically, no real mouse: everything in the GUI panels.
-
-Traps:
-- The Read tool's preview of big PNGs shows a 'TEXT' box that is not in the file. Crop to check.
-- Documents accumulate in the session: df.new never closes the previous DF. This is by design and safe for unsaved changes.
-- registry.execute takes a command NAME, not a Lua call.
-- CommandResult::success copies the value. Set r.value after it, not the local `out`.
-- The hook blocks on ANY finding in added lines, warnings included.
-
-Open: Look and Feel styles (unk_300a9a920a238204), unchanged.
-
-Ideas for next:
-- Close-document policy for agents (df.new accumulates tabs).
-- A 'wizard' next chain for building a DF from scratch.
-- LineStyleIndex in the catalogue if the standard has it.
+Open: unk_10285d3d815f0900 (a run with a real mouse and keyboard: the check boxes, the drop-downs, what the person likes); unk_300a9a920a238204 (Look and Feel styles); the Windows build of the code of turns 8 and 9.
+Ideas for next: accept a comma as the decimal separator in float rows; a non-modal callout for a refused value; remember the tree selection per tab; the same handed keys for the check box and the drop-down rows (wxBoolProperty, wxEditEnumProperty) in the keys smoke.
