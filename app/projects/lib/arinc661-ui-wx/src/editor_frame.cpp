@@ -21,6 +21,12 @@
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/stdpaths.h>
+#include <wx/textctrl.h>
+
+#if defined(__WXGTK__)
+#include <gdk/gdkkeysyms.h>
+#include <gtk/gtk.h>
+#endif
 
 #include <boost/asio.hpp>
 
@@ -73,6 +79,13 @@ enum {
 
 constexpr int kMaxRecent = 8;
 constexpr int kGridFine = 100; // arrow keys nudge by 1 mm without snap
+
+// How the right dock is shared between the Properties pane and the History pane
+// (the proportion of wxAUI: parts of a hundred thousand). The first builds
+// shared the dock equally; the Properties pane then sat at its minimum height.
+constexpr int kEqualShare = 100000;
+constexpr int kPropertiesShare = 65000;
+constexpr int kHistoryShare = 35000;
 
 std::shared_ptr<spdlog::logger> logger()
 {
@@ -423,6 +436,12 @@ bool EditorFrame::create()
     if (smoke != nullptr && std::string_view(smoke) == "feedback") {
         CallAfter([this] { smokeFeedback(); });
     }
+    if (smoke != nullptr && std::string_view(smoke) == "grid") {
+        CallAfter([this] { smokeGrid(); });
+    }
+    if (smoke != nullptr && std::string_view(smoke) == "keys") {
+        CallAfter([this] { smokeKeys(); });
+    }
     return true;
 }
 
@@ -432,6 +451,9 @@ bool EditorFrame::create()
 
 ed::CommandResult EditorFrame::run(std::string_view name, ed::Value args)
 {
+    // a value typed in the property grid (without Enter) belongs to the document
+    // before any other action of the user runs: undo then takes it back first
+    if (properties_ != nullptr) properties_->commitTypedValue();
     ed::CommandResult result = registry_.execute(*session_, name, args);
     if (!result.ok) {
         std::string line = std::string(name) + ": " + result.message;
@@ -460,6 +482,7 @@ void EditorFrame::onChanged(const ed::ChangeNotice& notice)
         const int index = notebook_->GetPageIndex(tab->page);
         if (index != wxNOT_FOUND) notebook_->SetSelection(static_cast<std::size_t>(index));
         activateTab(tab);
+        repointCanvases(); // the layers of the other documents may have moved in memory
         break;
     }
     case ed::ChangeNotice::Kind::DocumentClosed: {
@@ -490,6 +513,7 @@ void EditorFrame::onChanged(const ed::ChangeNotice& notice)
             history_->setHistory(nullptr);
             setStatusText("Ready");
         }
+        repointCanvases(); // the layers left by the closed document moved in memory
         activateTab(currentTab());
         break;
     }
@@ -505,13 +529,31 @@ void EditorFrame::onChanged(const ed::ChangeNotice& notice)
     case ed::ChangeNotice::Kind::ParamsChanged:
     case ed::ChangeNotice::Kind::HistoryMoved:
     case ed::ChangeNotice::Kind::Saved:
-        refreshAfterChange();
+        refreshAfterChange(notice);
         break;
     }
 }
 
-void EditorFrame::refreshAfterChange()
+void EditorFrame::refreshAfterChange(const ed::ChangeNotice& notice)
 {
+    if (properties_->insideEdit()) {
+        // The change comes from the property grid: the windows follow once its
+        // event is over. The grid is never rebuilt or refilled in the middle of
+        // handling its own event (wxWidgets still works with its rows there).
+        deferredNotice_ = notice;
+        refreshDeferred_ = true;
+        return;
+    }
+    // A change of a document in another tab (a value applied while the tab
+    // changed, a script that names the document): the title of its page
+    // follows; its canvas catches up when the tab is shown again.
+    if (notice.document != nullptr) {
+        EditorTab* own = tabForDocument(notice.document);
+        if (own != nullptr && own->page != notebook_->GetCurrentPage()) {
+            updateTabTitle(*own);
+            return;
+        }
+    }
     EditorTab* tab = currentTab();
     if (tab == nullptr) {
         history_->setHistory(nullptr);
@@ -520,27 +562,48 @@ void EditorFrame::refreshAfterChange()
     if (dragging_) {
         // during a drag only the picture follows; the trees are rebuilt when it ends
         tab->canvas->requestRefresh();
-        if (properties_->widget() != nullptr) properties_->refreshValues();
+        properties_->refreshValues();
         return;
     }
-    // the model objects may have moved (undo/redo put layers back): the selection follows by identifiers
-    const Layer* selectedLayer = tree_->selectedLayer();
-    const Widget* selectedWidget = tree_->selectedWidget();
-    const LayerId layerId = selectedLayer != nullptr ? selectedLayer->id : 0;
-    const WidgetId widgetId = selectedWidget != nullptr ? selectedWidget->id : 0;
-    refreshTree(*tab);
-    if (Layer* layer = tab->doc->shownLayer != 0 ? definition_.findLayer(tab->doc->shownLayer) : nullptr; layer != nullptr) showLayer(*tab, *layer);
-    if (layerId != 0 && definition_.findLayer(layerId) != nullptr) {
-        Layer* layer = definition_.findLayer(layerId);
-        if (widgetId != 0 && layer->findWidget(widgetId) != nullptr) tree_->selectWidget(*layer, layer->findWidget(widgetId));
-        else tree_->selectLayer(*layer);
+    // The selection follows by identifiers: undo and redo may have put the
+    // layers back as other objects, so the pointers of the tree nodes are not
+    // read here, only the identifiers the nodes were created with.
+    const LayerId layerId = tree_->selectedLayerId();
+    const WidgetId widgetId = tree_->selectedWidgetId();
+    // what the tree shows: a change of parameters or the saved flag leaves it as it is;
+    // anything else rebuilds it (names, layers, the widgets of a layer)
+    using Kind = ed::ChangeNotice::Kind;
+    const bool rebuild = notice.kind != Kind::ParamsChanged && notice.kind != Kind::Saved;
+    if (rebuild) refreshTree(*tab);
+    if (rebuild) {
+        repointCanvases(); // a layer added, removed or put back by undo moves the layers in memory
+    } else if (Layer* layer = tab->doc->shownLayer != 0 ? definition_.findLayer(tab->doc->shownLayer) : nullptr; layer != nullptr) {
+        showLayer(*tab, *layer);
+    }
+    if (rebuild) {
+        if (layerId != 0 && definition_.findLayer(layerId) != nullptr) {
+            Layer* layer = definition_.findLayer(layerId);
+            if (widgetId != 0 && layer->findWidget(widgetId) != nullptr) tree_->selectWidget(*layer, layer->findWidget(widgetId));
+            else tree_->selectLayer(*layer);
+        } else {
+            tree_->clearSelection(); // nothing is selected any more (or was): the panels empty
+        }
     }
     updateTabTitle(*tab);
     updateWindowTitle();
     updateUndoTools();
     updateInfo(*tab);
     history_->setHistory(&tab->doc->history);
+    // the rows of the shown widget or layer take the new values; the scroll and the selection of the grid stay
+    properties_->refreshValues();
     tab->canvas->requestRefresh();
+}
+
+void EditorFrame::followDeferredChange()
+{
+    if (!refreshDeferred_) return;
+    refreshDeferred_ = false;
+    refreshAfterChange(deferredNotice_);
 }
 
 void EditorFrame::applySettings()
@@ -870,8 +933,9 @@ void EditorFrame::smokeEdit()
     Widget* button = layer->findWidget(buttonId);
     if (button == nullptr) return;
     tree_->selectWidget(*layer, button);
-    onPropertyEdited(*tab, button, "LabelString", "SMOKE");
-    onPropertyEdited(*tab, button, "PosX", "2500");
+    std::string error;
+    if (!onPropertyEdited(button, "LabelString", "SMOKE", error)) logger()->error("smoke: edit: LabelString was refused: {}", error);
+    if (!onPropertyEdited(button, "PosX", "2500", error)) logger()->error("smoke: edit: PosX was refused: {}", error);
     onDragStarted(*tab, *layer, *button);
     onDragged(*tab, *layer, *button, 2000, 3000);
     onDragEnded(*tab, *layer, *button);
@@ -898,6 +962,589 @@ void EditorFrame::smokeEdit()
     logger()->info("smoke: history={} can_undo={} can_redo={} PosX={} PosY={} label={}", tab->doc->history.size(),
                    tab->doc->history.canUndo(), tab->doc->history.canRedo(), button->posX(), button->posY(), widgetName(*button));
     setStatusText("smoke: edits applied");
+}
+
+namespace {
+
+/// Puts `text` into the editor of the selected row the way the keyboard does;
+/// with `enter` the value is committed the way Enter commits it. False when
+/// the row has no text editor.
+bool typeInGrid(wxPropertyGrid* grid, const std::string& text, bool enter)
+{
+    wxTextCtrl* editor = grid->GetEditorTextCtrl();
+    if (editor == nullptr) return false;
+    editor->ChangeValue(wxString::FromUTF8(text));
+    wxCommandEvent typed(wxEVT_TEXT, editor->GetId());
+    typed.SetEventObject(editor);
+    typed.SetString(editor->GetValue());
+    editor->GetEventHandler()->ProcessEvent(typed);
+    if (!enter) return true;
+    wxCommandEvent committed(wxEVT_TEXT_ENTER, editor->GetId());
+    committed.SetEventObject(editor);
+    committed.SetString(editor->GetValue());
+    editor->GetEventHandler()->ProcessEvent(committed);
+    return true;
+}
+
+/// Counts of a self-check of the grid: every line goes to the standard output and the Output pane.
+struct GridCheck {
+    explicit GridCheck(const char* checkName = "grid") : name(checkName) {}
+    int failed{0};
+    void operator()(bool ok, const std::string& what)
+    {
+        const std::string line = what + (ok ? ": ok" : ": FAILED");
+        std::printf("smoke: %s: %s\n", name, line.c_str());
+        std::fflush(stdout);
+        if (ok) logger()->info("smoke: {}: {}", name, line);
+        else logger()->error("smoke: {}: FAILED: {}", name, what);
+        if (!ok) ++failed;
+    }
+    /// "smoke: <name> ok" or "smoke: <name> FAILED (n)".
+    std::string verdict() const
+    {
+        return std::string("smoke: ") + name + (failed == 0 ? " ok" : " FAILED (" + std::to_string(failed) + ")");
+    }
+    const char* name;
+};
+
+#if defined(__WXGTK__)
+
+/// The GDK window of a window of the editor: the place the display delivers its events to.
+/// Null when the window is not shown yet.
+GdkWindow* gdkWindowOf(const wxWindow* window)
+{
+    // The events of a wx window go to its "connect" widget (the surface inside a
+    // scrolled window, the entry of a text control), not to the frame widget.
+    GtkWidget* widget = window != nullptr ? static_cast<const wxWindowGTK*>(window)->GetConnectWidget() : nullptr;
+    return widget != nullptr && gtk_widget_get_realized(widget) ? gtk_widget_get_window(widget) : nullptr;
+}
+
+/// The keyboard of the display, else its pointer: the device the handed events name.
+GdkDevice* gdkKeyboard()
+{
+    GdkDisplay* display = gdk_display_get_default();
+    GdkSeat* seat = display != nullptr ? gdk_display_get_default_seat(display) : nullptr;
+    GdkDevice* keyboard = seat != nullptr ? gdk_seat_get_keyboard(seat) : nullptr;
+    return keyboard != nullptr ? keyboard : (seat != nullptr ? gdk_seat_get_pointer(seat) : nullptr);
+}
+
+constexpr const char* const kHandedEvents = nullptr; // here the clicks and the keys can be handed
+
+/// An event of the display built by hand and handed to GTK.
+class FedEvent final {
+public:
+    FedEvent(GdkEventType type, GdkWindow* window) : event_(static_cast<GdkEvent*>(gdk_event_new(type)))
+    {
+        event_->any.window = static_cast<GdkWindow*>(g_object_ref(window));
+        event_->any.send_event = TRUE;
+        if (GdkDevice* device = gdkKeyboard(); device != nullptr) {
+            gdk_event_set_device(event_, device);
+            gdk_event_set_source_device(event_, device);
+        }
+    }
+    ~FedEvent() { gdk_event_free(event_); }
+    FedEvent(const FedEvent&) = delete;
+    FedEvent& operator=(const FedEvent&) = delete;
+    [[nodiscard]] GdkEvent* get() const { return event_; }
+
+private:
+    GdkEvent* event_;
+};
+
+/// Hands a key press to a window the way the display does: GTK passes it to wx and to the control
+/// (an accelerator of the menu runs as from the keyboard). Nothing reaches the real keyboard.
+bool feedKey(wxWindow* target, guint keyval, guint state = 0)
+{
+    // The display delivers a key to the window that has the keyboard focus, the
+    // top-level one; GTK hands it to the widget with the focus inside.
+    GtkWidget* widget = static_cast<GtkWidget*>(target->GetHandle());
+    GtkWidget* toplevel = widget != nullptr ? gtk_widget_get_toplevel(widget) : nullptr;
+    GdkWindow* window = toplevel != nullptr && gtk_widget_get_realized(toplevel) ? gtk_widget_get_window(toplevel) : nullptr;
+    if (window == nullptr) return false;
+    FedEvent fed(GDK_KEY_PRESS, window);
+    GdkEventKey* key = &fed.get()->key;
+    key->time = GDK_CURRENT_TIME;
+    key->state = static_cast<GdkModifierType>(state);
+    key->keyval = keyval;
+    key->length = 0;
+    key->string = nullptr;
+    key->group = 0;
+    key->is_modifier = 0;
+    // the code of the key on the keymap of the display (wx reads the layout through it)
+    if (GdkKeymap* map = gdk_keymap_get_for_display(gdk_window_get_display(window)); map != nullptr) {
+        GdkKeymapKey* keys = nullptr;
+        gint count = 0;
+        if (gdk_keymap_get_entries_for_keyval(map, keyval, &keys, &count) && count > 0) {
+            key->hardware_keycode = keys[0].keycode;
+            key->group = keys[0].group;
+        }
+        g_free(keys);
+    }
+    gtk_main_do_event(fed.get());
+    return true;
+}
+
+/// Hands a click of the left button to a window at a client point: the press, then the release.
+
+bool feedClick(wxWindow* target, const wxPoint& point)
+{
+    GdkWindow* window = gdkWindowOf(target);
+    if (window == nullptr) return false;
+    for (const GdkEventType type : {GDK_BUTTON_PRESS, GDK_BUTTON_RELEASE}) {
+        FedEvent fed(type, window);
+        GdkEventButton* button = &fed.get()->button;
+        button->time = GDK_CURRENT_TIME;
+        button->x = point.x;
+        button->y = point.y;
+        button->axes = nullptr;
+        button->state = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK : static_cast<GdkModifierType>(0);
+        button->button = 1;
+        gtk_main_do_event(fed.get());
+    }
+    return true;
+}
+
+/// Whether the keys of the display reach this widget: it has the keyboard focus of its window.
+bool keysReach(const wxWindow* target)
+{
+    GtkWidget* widget = target != nullptr ? static_cast<GtkWidget*>(target->GetHandle()) : nullptr;
+    GtkWidget* toplevel = widget != nullptr ? gtk_widget_get_toplevel(widget) : nullptr;
+    return toplevel != nullptr && GTK_IS_WINDOW(toplevel) && gtk_window_get_focus(GTK_WINDOW(toplevel)) == widget;
+}
+
+/// Types `text` into the editor key by key, Enter at the end when `enter`. Empty when the editor
+/// holds the text, else what went wrong on the way.
+std::string typeKeys(wxTextCtrl* editor, const std::string& text, bool enter)
+{
+    if (!keysReach(editor)) return "the keyboard focus is not on the editor";
+    for (const char c : text) {
+        if (!feedKey(editor, static_cast<guint>(static_cast<unsigned char>(c)))) return "the window is not shown";
+    }
+    if (enter && !feedKey(editor, GDK_KEY_Return)) return "the window is not shown";
+    const std::string held = std::string(editor->GetValue().utf8_str());
+    return held == text ? std::string() : "the editor holds '" + held + "' instead";
+}
+
+/// Client point of the value cell of a row of the grid (the middle of the row in the column of the
+/// values). False when the row is not in view.
+bool valueCellPoint(wxPropertyGrid* grid, wxPGProperty* prop, wxPoint& point)
+{
+    grid->EnsureVisible(prop); // the person scrolls the row into view first
+    const wxSize size = grid->GetClientSize();
+    const int x = (grid->GetSplitterPosition() + size.GetWidth()) / 2;
+    for (int y = grid->GetRowHeight() / 2; y < size.GetHeight(); y += grid->GetRowHeight()) {
+        const wxPropertyGridHitTestResult hit = grid->HitTest(wxPoint(x, y));
+        if (hit.GetProperty() == prop && hit.GetColumn() == 1) {
+            point = wxPoint(x, y);
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The bounds of the pixels of a colour of a picture (each channel within `tolerance`); an empty
+/// rectangle when the picture has no such pixel.
+wxRect colourBounds(const wxImage& picture, const wxColour& colour, int tolerance)
+{
+    wxRect bounds;
+    const unsigned char* rgb = picture.GetData();
+    for (int y = 0; y < picture.GetHeight(); ++y) {
+        for (int x = 0; x < picture.GetWidth(); ++x, rgb += 3) {
+            if (std::abs(rgb[0] - colour.Red()) > tolerance || std::abs(rgb[1] - colour.Green()) > tolerance ||
+                std::abs(rgb[2] - colour.Blue()) > tolerance) {
+                continue;
+            }
+            bounds = bounds.IsEmpty() ? wxRect(x, y, 1, 1) : bounds.Union(wxRect(x, y, 1, 1));
+        }
+    }
+    return bounds;
+}
+
+#else
+// elsewhere the self-check of the keys reports what it cannot do (the values are the ones of GDK)
+constexpr const char* const kHandedEvents = "clicks and keys are handed to the widgets only through GTK";
+constexpr unsigned int GDK_KEY_Return = 0xFF0D;
+constexpr unsigned int GDK_KEY_s = 0x73;
+constexpr unsigned int GDK_CONTROL_MASK = 1U << 2;
+bool feedKey(wxWindow*, unsigned int, unsigned int = 0) { return false; }
+bool feedClick(wxWindow*, const wxPoint&) { return false; }
+bool valueCellPoint(wxPropertyGrid*, wxPGProperty*, wxPoint&) { return false; }
+std::string typeKeys(wxTextCtrl*, const std::string&, bool) { return "keys are not handed on this platform"; }
+wxRect colourBounds(const wxImage&, const wxColour&, int) { return wxRect(); }
+#endif
+
+} // namespace
+
+void EditorFrame::smokeGrid()
+{
+    auto check = std::make_shared<GridCheck>();
+    openFile(appRoot() / "sampleFiles" / "ARINC_WidgetSet1.xml");
+    EditorTab* tab = currentTab();
+    Layer* layer = tab != nullptr && tab->doc->shownLayer != 0 ? definition_.findLayer(tab->doc->shownLayer) : nullptr;
+    if (tab == nullptr || layer == nullptr) {
+        (*check)(false, "the sample opens and shows its layer");
+        return;
+    }
+    const LayerId layerId = layer->id;
+    const std::size_t historyBefore = tab->doc->history.size();
+    wxPropertyGrid* grid = properties_->grid();
+    // Dark pixels of a forced frame of a canvas: the text and frames of the widgets drawn on it.
+    const auto darkPixels = [](LayerCanvas* canvas) -> long long {
+        const wxImage image = canvas->captureImage();
+        if (!image.IsOk()) return -1;
+        return pictureStats(image).dark;
+    };
+
+    // --- the layer: its rows take an edit (Name, AppliID, Width, Height, ContextNumber) ---
+    tree_->selectLayer(*layer);
+    wxPGProperty* width = grid->GetPropertyByName("Width");
+    (*check)(width != nullptr && !width->HasFlag(wxPGFlags::ReadOnly),
+             std::string("the rows of a layer are editable (rows ") + std::to_string(grid->GetRoot()->GetChildCount()) + ", shown layer " +
+                 (properties_->layer() != nullptr ? std::to_string(properties_->layer()->id) : "none") + ", widget " +
+                 (properties_->widget() != nullptr ? std::to_string(properties_->widget()->id) : "none") + ")");
+    grid->SelectProperty(width, false); // opens the editor, as a click on the value does
+    (*check)(typeInGrid(grid, "8000", true), "Width gets a text editor");
+    (*check)(definition_.findLayer(layerId) != nullptr && definition_.findLayer(layerId)->width == 8000, "Width = 8000 with Enter: the layer is 8000 wide");
+    (*check)(propertyText(grid->GetPropertyByName("Width")) == "8000", "the row Width shows 8000");
+    grid->SelectProperty(width, false);
+    typeInGrid(grid, "0", true);
+    (*check)(definition_.findLayer(layerId)->width == 8000, "Width = 0 is refused: the layer stays 8000 wide");
+    (*check)(propertyText(grid->GetPropertyByName("Width")) == "8000" && grid->GetPropertyTextColour(width) == theme::error(),
+             "the refused row shows the old value again and is marked");
+    (*check)(statusText().StartsWith("Not applied:"), "the status bar names the refusal: " + std::string(statusText().utf8_str()));
+    grid->SelectProperty(width, false);
+    typeInGrid(grid, "wide", true);
+    (*check)(definition_.findLayer(layerId)->width == 8000 && propertyText(grid->GetPropertyByName("Width")) == "8000", "Width = \"wide\" is refused");
+    // `layer` is the model object: its name changes in place, the expected one is taken first
+    const std::string renamed = layer->name + "2";
+    wxPGProperty* layerName = grid->GetPropertyByName("Name");
+    grid->SelectProperty(layerName, false);
+    typeInGrid(grid, renamed, true);
+    (*check)(definition_.findLayer(layerId)->name == renamed, "the name of the layer changes through its row");
+
+    // --- a widget: the value applies at once, the grid keeps its rows and the selection ---
+    const Widget* button = nullptr;
+    const Widget* other = nullptr;
+    layer = definition_.findLayer(layerId);
+    // the rows exist for every parameter of the type, set in the file or not;
+    // the buttons of the sample sit inside a panel, the walk goes through containers
+    layer->walkWidgets([&](Widget& candidate) {
+        if (candidate.type != "A661_PUSH_BUTTON") return true;
+        if (button == nullptr) button = &candidate;
+        else other = &candidate;
+        return other == nullptr;
+    });
+    (*check)(button != nullptr, "the sample has a push button with PosX and LabelString");
+    if (button == nullptr) return;
+    const WidgetId buttonId = button->id;
+    const std::string oldLabel = button->text("LabelString");
+    tree_->selectWidget(*layer, button);
+    wxPGProperty* posX = grid->GetPropertyByName("PosX");
+    grid->SelectProperty(posX, false);
+    typeInGrid(grid, "4321", true);
+    Widget* edited = definition_.findLayer(layerId)->findWidget(buttonId);
+    (*check)(edited->posX() == 4321, "PosX = 4321 with Enter: the widget stands at 4321");
+    (*check)(grid->GetPropertyByName("PosX") == posX && grid->GetSelection() == posX, "the grid kept its rows and the selection");
+
+    // typed without Enter, then the selection moves elsewhere: the value is applied, not lost
+    wxPGProperty* label = grid->GetPropertyByName("LabelString");
+    grid->SelectProperty(label, false);
+    typeInGrid(grid, "GRID", false);
+    (*check)(edited->text("LabelString") == oldLabel, "a value typed without Enter is not applied yet");
+    if (other != nullptr) tree_->selectWidget(*layer, other);
+    else tree_->selectLayer(*layer);
+    (*check)(edited->text("LabelString") == "GRID", "the selection moved: the typed value applies (LabelString = GRID)");
+    (*check)(other == nullptr || properties_->widget() == other, "the grid shows the element selected meanwhile");
+
+    // back to the button: a refused value returns to the old one; the name changes through its row
+    tree_->selectWidget(*layer, edited);
+    posX = grid->GetPropertyByName("PosX");
+    grid->SelectProperty(posX, false);
+    typeInGrid(grid, "twelve", true);
+    (*check)(edited->posX() == 4321 && propertyText(grid->GetPropertyByName("PosX")) == "4321", "PosX = \"twelve\" is refused: 4321 stays");
+    wxPGProperty* name = grid->GetPropertyByName("Name");
+    grid->SelectProperty(name, false);
+    typeInGrid(grid, "Renamed", true);
+    (*check)(edited->name == "Renamed" && tree_->selectedWidget() == edited, "the name of the widget changes through its row, the selection stays");
+    grid->SelectProperty(name, false);
+    typeInGrid(grid, "", true);
+    (*check)(edited->name == "Renamed" && propertyText(grid->GetPropertyByName("Name")) == "Renamed", "an empty name is refused");
+
+    // keys typed in the grid's editor belong to the editor: Delete must not remove the widget
+    grid->SelectProperty(name, false);
+    if (grid->GetEditorTextCtrl() != nullptr) grid->GetEditorTextCtrl()->SetFocus();
+    if (focusIsInside(properties_)) {
+        wxKeyEvent del(wxEVT_KEY_DOWN);
+        del.m_keyCode = WXK_DELETE;
+        HandleWindowEvent(del);
+        (*check)(definition_.findLayer(layerId) != nullptr && definition_.findLayer(layerId)->findWidget(buttonId) != nullptr,
+                 "Delete pressed in the property grid keeps the widget");
+    } else {
+        logger()->info("smoke: grid: the check of Delete needs the keyboard focus: skipped (a run without focus)");
+    }
+
+    // typed without Enter, then Undo: the typed value is the last change, and Undo takes it back.
+    // Undo may put the layers back as other objects: the widget is found again by its identifier.
+    posX = grid->GetPropertyByName("PosX");
+    grid->SelectProperty(posX, false);
+    typeInGrid(grid, "5000", false);
+    const LayerId undoLayerId = tab->doc->shownLayer;
+    undo(*tab);
+    layer = definition_.findLayer(undoLayerId);
+    Widget* afterUndo = layer != nullptr ? layer->findWidget(buttonId) : nullptr;
+    (*check)(afterUndo != nullptr && afterUndo->posX() == 4321 && tab->doc->history.canRedo(),
+             "Undo right after typing takes the typed value back: PosX is 4321 again");
+
+    // A second document in another tab, then Redo in the first: the layers
+    // move in memory, and every canvas must point at its own layer again. A
+    // frame is forced on both canvases: a stale pointer would crash here.
+    newDefinition();
+    EditorTab* second = currentTab();
+    const int firstIndex = notebook_->GetPageIndex(tab->page);
+    if (firstIndex != wxNOT_FOUND) notebook_->SetSelection(static_cast<std::size_t>(firstIndex));
+    activateTab(tab);
+    // commands name no document: they act on the shown tab, not on the document opened last
+    (*check)(session_->current() == tab->doc && second != nullptr && session_->current() != second->doc, "the shown tab is the current document of the commands");
+    if (Layer* first = definition_.findLayer(undoLayerId); first != nullptr) tree_->selectWidget(*first, first->findWidget(buttonId));
+    redo(*tab);
+    // the layer put back by redo draws as before: its widgets are on the canvas
+    (*check)(darkPixels(tab->canvas) >= 2000, "after redo the canvas still shows the widgets: " + std::to_string(darkPixels(tab->canvas)) + " dark pixels");
+    const bool frames = tab->canvas->captureImage().IsOk() && (second == nullptr || second->canvas->captureImage().IsOk());
+    (*check)(frames && second != nullptr && second->doc->shownLayer != tab->doc->shownLayer,
+             "two documents: both canvases draw after redo moved the layers in memory");
+
+    // The windows follow these edits once the events of the grid are over (deferred): the
+    // remaining checks run after those updates. Six changes touched the document: Width,
+    // the name of the layer, PosX, LabelString, the name of the widget, the typed PosX (undone).
+    CallAfter([this, check, tab, layerId, buttonId, historyBefore] {
+        Layer* layer = definition_.findLayer(layerId);
+        Widget* edited = layer != nullptr ? layer->findWidget(buttonId) : nullptr;
+        const std::string size = std::to_string(layer != nullptr ? layer->width : 0);
+        (*check)(layer != nullptr && layer->width == 8000 && tab->info->GetLabel().Contains(size + " x "), "the strip of the canvas shows the new size of the layer");
+        (*check)(edited != nullptr && edited->name == "Renamed" && edited->posX() == 5000 && edited->text("LabelString") == "GRID" && !tab->doc->history.canRedo(),
+                 "the edits hold after the redo: name, LabelString, PosX back at 5000");
+        (*check)(tree_->selectedWidget() == edited && properties_->widget() == edited, "the tree and the grid still show the widget");
+        (*check)(tree_->selectedText() == "Renamed", "the tree shows the new name of the widget: " + std::string(tree_->selectedText().utf8_str()));
+        (*check)(tab->doc->history.size() == historyBefore + 6, "the history has an entry per change: " + std::to_string(tab->doc->history.size()) + " (was " +
+                                                                   std::to_string(historyBefore) + ")");
+        (*check)(!refreshDeferred_, "no update of the windows is left pending");
+        wxWindow* manager = properties_->grid()->GetParent();
+        const wxSize pane = manager->GetParent()->GetClientSize();
+        const wxRect place = manager->GetRect();
+        (*check)(place.GetWidth() == pane.GetWidth() && place.GetBottom() >= pane.GetHeight() - 1,
+                 "the grid fills the Properties pane: grid " + std::to_string(place.GetWidth()) + " x " + std::to_string(place.GetHeight()) + " in " +
+                     std::to_string(pane.GetWidth()) + " x " + std::to_string(pane.GetHeight()));
+        int boxes = 0;
+        for (wxWindow* child : manager->GetChildren()) boxes += wxDynamicCast(child, wxStaticText) != nullptr ? 1 : 0;
+        (*check)(boxes == 0, "no description box takes room under the rows");
+        (*check)(properties_->grid()->GetClientSize().GetHeight() >= 100, "the rows have room: " + std::to_string(properties_->grid()->GetClientSize().GetHeight()) + " pixels");
+        const std::string verdict = check->verdict();
+        std::printf("%s\n", verdict.c_str());
+        std::fflush(stdout);
+        if (check->failed == 0) logger()->info("{}", verdict);
+        else logger()->error("{}", verdict);
+        setStatusText(wxString::FromUTF8(verdict));
+    });
+}
+
+void EditorFrame::smokeKeys()
+{
+    // The scenario of the person: a new Definition File, a new push button, then
+    // SizeX, SizeY, PosX and PosY in the Properties pane, another element and the
+    // button again. The clicks and the keys are handed to the widgets through GTK,
+    // as the ones of the mouse and the keyboard arrive: a click on a value opens
+    // the editor with its text selected, the typed digits replace it. Nothing
+    // reaches the real display.
+    auto check = std::make_shared<GridCheck>("keys");
+    openFile(appRoot() / "sampleFiles" / "ARINC_WidgetSet1.xml"); // the first tab: the switch of a tab needs two documents
+    newDefinition();
+    EditorTab* tab = currentTab();
+    const LayerId layerId = tab != nullptr ? tab->doc->shownLayer : 0;
+    if (tab == nullptr || layerId == 0 || definition_.findLayer(layerId) == nullptr) {
+        (*check)(false, "a new Definition File shows its layer");
+        return;
+    }
+    // the layer of the first tab (the sample): the pane of the properties shows it after the switch of the tab
+    const EditorTab* sample = tabForPage(notebook_->GetPage(0));
+    const LayerId sampleLayer = sample != nullptr && sample != tab ? sample->doc->shownLayer : 0;
+    Layer* layer = definition_.findLayer(layerId);
+    // the panel a new layer starts with: the "other element" of the selection
+    WidgetId panelId = 0;
+    for (const Widget& widget : layer->widgets) {
+        if (widget.type == "A661_PANEL") panelId = widget.id;
+    }
+    const WidgetId buttonId = createWidget(*tab, *layer, nullptr, nullptr, 0, "A661_PUSH_BUTTON");
+
+    // The button is found again by its identifiers: undo, redo or a new document may move the layers in memory.
+    struct Geometry {
+        std::int64_t x{0}, y{0}, w{0}, h{0};
+    };
+    const auto geometry = [this, layerId, buttonId] {
+        const Layer* owner = definition_.findLayer(layerId);
+        const Widget* widget = owner != nullptr ? owner->findWidget(buttonId) : nullptr;
+        return widget != nullptr ? Geometry{widget->posX(), widget->posY(), widget->sizeX(), widget->sizeY()} : Geometry{};
+    };
+    const auto described = [geometry] {
+        const Geometry g = geometry();
+        return std::to_string(g.x) + ", " + std::to_string(g.y) + ", " + std::to_string(g.w) + " x " + std::to_string(g.h);
+    };
+    // the value of a row in the model: PosX, PosY, SizeX or SizeY
+    const auto valueOf = [geometry](const char* row) {
+        const Geometry g = geometry();
+        if (std::string_view(row) == "PosX") return g.x;
+        if (std::string_view(row) == "PosY") return g.y;
+        if (std::string_view(row) == "SizeX") return g.w;
+        return g.h;
+    };
+    const auto rowText = [this](const char* row) { return propertyText(properties_->grid()->GetPropertyByName(wxString::FromUTF8(row))); };
+    const auto shownWidget = [this] { return properties_->widget() != nullptr ? properties_->widget()->id : WidgetId{0}; };
+    const auto select = [this, layerId](WidgetId id) {
+        if (Layer* owner = definition_.findLayer(layerId); owner != nullptr && id != 0 && owner->findWidget(id) != nullptr) {
+            tree_->selectWidget(*owner, owner->findWidget(id));
+        }
+    };
+    // A click on the value of a row opens its editor; the text goes there key by key, with Enter
+    // at the end unless the person leaves the row without it. Empty when all went well, else what did not.
+    const auto typeInto = [this](const char* row, const std::string& text, bool enter) -> std::string {
+        if (kHandedEvents != nullptr) return kHandedEvents;
+        wxPropertyGrid* grid = properties_->grid();
+        wxPGProperty* prop = grid->GetPropertyByName(wxString::FromUTF8(row));
+        wxPoint point;
+        if (prop == nullptr || !valueCellPoint(grid, prop, point)) return "the row is not in view";
+        if (!feedClick(grid, point)) return "the grid is not shown";
+        wxTextCtrl* editor = grid->GetEditorTextCtrl();
+        if (editor == nullptr || grid->GetSelection() != prop) {
+            return "the click did not open the editor of the row at " + std::to_string(point.x) + "," + std::to_string(point.y) + " of " +
+                   std::to_string(grid->GetClientSize().GetWidth()) + " x " + std::to_string(grid->GetClientSize().GetHeight()) + "; selected: " +
+                   (grid->GetSelection() != nullptr ? std::string(grid->GetSelection()->GetName().utf8_str()) : std::string("nothing"));
+        }
+        return typeKeys(editor, text, enter);
+    };
+    const auto rows = [rowText] {
+        return std::string("PosX ") + rowText("PosX") + ", PosY " + rowText("PosY") + ", SizeX " + rowText("SizeX") + ", SizeY " + rowText("SizeY");
+    };
+
+    (*check)(buttonId != 0 && shownWidget() == buttonId && rowText("SizeX") == "1000",
+             std::string("the new push button is selected: its rows are in the Properties pane (") + rows() + ")");
+    if (buttonId == 0 || panelId == 0) return;
+
+    // --- SizeX, SizeY, PosX, PosY: a click, the digits, Enter ---
+    const struct {
+        const char* row;
+        const char* text;
+    } edits[] = {{"SizeX", "3000"}, {"SizeY", "2000"}, {"PosX", "1500"}, {"PosY", "2500"}};
+    for (const auto& edit : edits) {
+        const std::string trouble = typeInto(edit.row, edit.text, true);
+        (*check)(trouble.empty() && valueOf(edit.row) == std::atoll(edit.text) && rowText(edit.row) == edit.text,
+                 std::string(edit.row) + " = " + edit.text + " (a click, the digits, Enter): the button holds " +
+                     std::to_string(valueOf(edit.row)) + ", the row shows " + rowText(edit.row) + (trouble.empty() ? "" : "; " + trouble));
+    }
+    (*check)(geometry().x == 1500 && geometry().y == 2500 && geometry().w == 3000 && geometry().h == 2000,
+             std::string("the button stands at ") + described());
+
+    // --- another element, then the button again: the rows show the new values ---
+    select(panelId);
+    (*check)(shownWidget() == panelId, "the Panel is selected: its rows replace the ones of the button");
+    select(buttonId);
+    (*check)(shownWidget() == buttonId && rowText("SizeX") == "3000" && rowText("SizeY") == "2000" && rowText("PosX") == "1500" &&
+                 rowText("PosY") == "2500",
+             std::string("the button again: the rows show ") + rows());
+
+    // --- a value typed without Enter applies when the selection moves ---
+    const std::string typed = typeInto("SizeX", "3333", false);
+    (*check)(typed.empty() && geometry().w == 3000,
+             std::string("SizeX = 3333 typed without Enter: the button is still 3000 wide") + (typed.empty() ? "" : "; " + typed));
+    select(panelId);
+    (*check)(geometry().w == 3333 && !statusText().StartsWith("Not applied:"),
+             std::string("the Panel is selected: the typed value applies first (SizeX ") + std::to_string(geometry().w) + ")");
+
+    // The windows follow the edits once the events of the grid are over (deferred): the rest runs after those updates.
+    CallAfter([this, check, tab, layerId, sampleLayer, buttonId, geometry, described, rowText, rows, typeInto, select, shownWidget] {
+        // --- the canvas draws the button where the model puts it ---
+        Layer* owner = definition_.findLayer(layerId);
+        const wxImage picture = tab->canvas->captureImage();
+        std::string report = "no picture of the canvas";
+        bool drawn = false;
+        if (picture.IsOk() && owner != nullptr) {
+            const wxRect place = tab->canvas->layerRect(*owner);
+            const double scale = tab->canvas->fitScale(*owner);
+            const Geometry g = geometry();
+            // the rectangle of the button in pixels of the canvas (1/100 mm times the scale)
+            const wxRect expected(place.x + static_cast<int>(g.x * scale), place.y + static_cast<int>(g.y * scale), static_cast<int>(g.w * scale),
+                                  static_cast<int>(g.h * scale));
+            // the fill of a button (kControlFill of the painter) inside its bevel
+            const wxRect fill = colourBounds(picture, wxColour(214, 214, 214), 1);
+            const bool inside = !fill.IsEmpty() && fill.GetLeft() >= expected.GetLeft() - 4 && fill.GetTop() >= expected.GetTop() - 4 &&
+                                fill.GetRight() <= expected.GetRight() + 4 && fill.GetBottom() <= expected.GetBottom() + 4;
+            const bool covers = inside && fill.GetLeft() <= expected.GetLeft() + 4 && fill.GetTop() <= expected.GetTop() + 4 &&
+                                fill.GetRight() >= expected.GetRight() - 4 && fill.GetBottom() >= expected.GetBottom() - 4;
+            drawn = covers;
+            report = "fill of the button " + std::to_string(fill.x) + "," + std::to_string(fill.y) + " " + std::to_string(fill.width) + " x " +
+                     std::to_string(fill.height) + ", the model names " + std::to_string(expected.x) + "," + std::to_string(expected.y) + " " +
+                     std::to_string(expected.width) + " x " + std::to_string(expected.height);
+            // the picture lies next to the window screenshot (shots/<name>-canvas.png): look at it by eye
+            if (startup().screenshotMode()) {
+                std::filesystem::path file = startup().screenshot;
+                file.replace_filename(file.stem().string() + "-canvas.png");
+                if (!picture.SaveFile(wxString::FromUTF8(file.string()), wxBITMAP_TYPE_PNG)) {
+                    logger()->warn("smoke: keys: the picture of the canvas was not saved to {}", file.string());
+                }
+            }
+        }
+        (*check)(drawn, "the canvas shows the button at " + described() + ": " + report);
+
+        // --- a value typed without Enter, then another tab: it applies to its own Definition File first ---
+        select(buttonId);
+        const std::string pressed = typeInto("SizeY", "2222", false);
+        const int page = notebook_->GetPageIndex(tab->page);
+        notebook_->SetSelection(0);
+        (*check)(pressed.empty() && page != wxNOT_FOUND && currentTab() != tab && geometry().h == 2222 && !statusText().StartsWith("Not applied:"),
+                 std::string("SizeY = 2222 typed without Enter, then the first tab: the value applies to the Definition File of the button (height ") +
+                     std::to_string(geometry().h) + ", " + std::string(statusText().utf8_str()) +
+                     (pressed.empty() ? "" : "; " + pressed) + ")");
+        (*check)(sampleLayer == 0 || (properties_->layer() != nullptr && properties_->layer()->id == sampleLayer),
+                 "the first tab shows its layer: " + (properties_->layer() != nullptr ? std::to_string(properties_->layer()->id) : std::string("no layer")));
+
+        CallAfter([this, check, tab, buttonId, geometry, described, rowText, rows, typeInto, select, shownWidget] {
+            // --- the tab of the button again ---
+            const int back = notebook_->GetPageIndex(tab->page);
+            if (back != wxNOT_FOUND) notebook_->SetSelection(static_cast<std::size_t>(back));
+            (*check)(currentTab() == tab && geometry().h == 2222, std::string("the tab of the button again: the button is ") + described());
+            select(buttonId);
+            (*check)(shownWidget() == buttonId && rowText("SizeY") == "2222", std::string("its rows show ") + rows());
+
+            // --- a value typed without Enter, then Ctrl+S: the file holds it ---
+            const std::filesystem::path file = std::filesystem::temp_directory_path() / "cxx661-smoke-keys.xml";
+            std::string error;
+            const bool written = session_->saveDocument(*tab->doc, file, &error, false);
+            const std::string keyed = typeInto("PosX", "4444", false);
+            wxTextCtrl* editor = properties_->grid()->GetEditorTextCtrl();
+            const bool shortcut = keyed.empty() && editor != nullptr && feedKey(editor, GDK_KEY_s, GDK_CONTROL_MASK);
+            std::string text;
+            if (std::ifstream in(file); in) text = std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            const bool inFile = text.find("name=\"PosX\" value=\"4444\"") != std::string::npos;
+            (*check)(written && shortcut && inFile && geometry().x == 4444 && !tab->doc->modified(),
+                     std::string("PosX = 4444 typed without Enter, then Ctrl+S: the file ") + (inFile ? "holds" : "lacks") + " it, the button is at " +
+                         described() + (tab->doc->modified() ? ", the document counts as changed" : "") +
+                         (keyed.empty() ? "" : "; " + keyed));
+            std::error_code ec;
+            std::filesystem::remove(file, ec);
+
+            CallAfter([this, check, tab, buttonId, geometry, described, rowText, rows, select, shownWidget] {
+                // --- everything settled ---
+                select(buttonId);
+                (*check)(shownWidget() == buttonId && rowText("PosX") == "4444" && rowText("SizeX") == "3333" && rowText("SizeY") == "2222" &&
+                             rowText("PosY") == "2500" && !refreshDeferred_ && tab->doc->history.canUndo(),
+                         std::string("the rows of the button at the end: ") + rows() + "; the button is at " + described());
+                const std::string verdict = check->verdict();
+                std::printf("%s\n", verdict.c_str());
+                std::fflush(stdout);
+                if (check->failed == 0) logger()->info("{}", verdict);
+                else logger()->error("{}", verdict);
+                setStatusText(wxString::FromUTF8(verdict));
+            });
+        });
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1004,10 +1651,12 @@ void EditorFrame::buildMenus()
         e.Enable(tab != nullptr && tab->doc->history.canRedo());
     }, ID_REDO);
 
-    // arrows nudge the selected widget, Escape clears the selection (the canvas has the focus)
+    // arrows nudge the selected widget, Escape clears the selection, Delete removes
+    // it (the tree or the canvas has the focus); in the property grid, the history,
+    // the console, the output and the filter box the same keys edit text there
     Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& e) {
         EditorTab* tab = currentTab();
-        if (tab == nullptr) {
+        if (tab == nullptr || !selectionKeys()) {
             e.Skip();
             return;
         }
@@ -1114,15 +1763,28 @@ void EditorFrame::buildPanes()
     properties_ = new PropertyPanel(this);
     properties_->setCatalog(definition_.catalog);
     properties_->setEditable(true);
-    properties_->onChange = [this](const Widget* widget, const std::string& name, const std::string& raw) {
-        if (EditorTab* tab = currentTab(); tab != nullptr) onPropertyEdited(*tab, widget, name, raw);
+    // The right dock gives the Properties pane most of its height (the History
+    // pane takes the rest); the panes share it through their dock proportions.
+    wxAuiPaneInfo propertiesPane = wxAuiPaneInfo().Right().Layer(0).Row(0).MinSize(300, 240).BestSize(360, 400);
+    propertiesPane.dock_proportion = kPropertiesShare;
+    addPane(properties_, propertiesPane, "properties", "Properties", icons::properties());
+    // every edit of a row goes through the command layer: the model, the canvas,
+    // the tree and the history follow from its change notice
+    properties_->onChange = [this](const Widget* widget, const std::string& name, const std::string& raw, std::string& error) {
+        return onPropertyEdited(widget, name, raw, error);
     };
-    addPane(properties_, wxAuiPaneInfo().Right().Layer(0).Row(0).MinSize(300, 240).BestSize(360, 400), "properties",
-            "Properties", icons::properties());
+    properties_->onLayerChange = [this](const Layer* layer, const std::string& name, const std::string& raw, std::string& error) {
+        return onLayerEdited(layer, name, raw, error);
+    };
+    properties_->onRefused = [this](const std::string& message) { onValueRefused(message); };
+    // the windows follow the change after the event of the grid (never inside it)
+    properties_->onEditSettled = [this] { CallAfter([this] { followDeferredChange(); }); };
 
     // the history of the changes of the current Definition File (the same list as history.list)
     history_ = new HistoryPanel(this);
-    addPane(history_, wxAuiPaneInfo().Right().Layer(0).Row(0).Position(1).MinSize(300, 140).BestSize(360, 240), "history", "History", icons::undo());
+    wxAuiPaneInfo historyPane = wxAuiPaneInfo().Right().Layer(0).Row(0).Position(1).MinSize(300, 140).BestSize(360, 240);
+    historyPane.dock_proportion = kHistoryShare;
+    addPane(history_, historyPane, "history", "History", icons::undo());
     history_->onGoto = [this](std::ptrdiff_t index) { run("history.goto", ed::object({{"index", index}})); };
 
     // the documents: a tab per Definition File, with close buttons and movable tabs
@@ -1139,6 +1801,8 @@ void EditorFrame::buildPanes()
             e.Veto(); // the welcome page
             return;
         }
+        // The question about saving sees a value typed without Enter in the property grid.
+        properties_->commitTypedValue();
         if (tab->doc->modified() && askSave(this, *tab) == wxID_CANCEL) {
             e.Veto();
             return;
@@ -1293,6 +1957,16 @@ void EditorFrame::activateTab(EditorTab* tab)
         updateUndoTools();
         return;
     }
+    // A value typed in the property grid of the previous tab (without Enter)
+    // is applied first, while its document is still the current one.
+    properties_->commitTypedValue();
+    // Every command that names no document acts on the current one: undo, redo,
+    // the history, and the edits of the grid (they name a layer, which has to
+    // be in the current document). The current document is the shown tab.
+    session_->setCurrent(tab->doc);
+    // the panels show the selection of this document: nothing of the previous tab stays
+    properties_->clear();
+    tab->canvas->setHighlight(0);
     refreshTree(*tab);
     if (tab->doc->shownLayer != 0) {
         if (const Layer* layer = definition_.findLayer(tab->doc->shownLayer); layer != nullptr) tree_->selectLayer(*layer);
@@ -1358,6 +2032,8 @@ bool EditorFrame::openFile(const std::filesystem::path& file)
         return false;
     }
     setStatusText("Opening " + wxString::FromUTF8(canonical.filename().string()) + "...");
+    // A value typed in the property grid (without Enter) belongs to the document it was typed for.
+    properties_->commitTypedValue();
     // the user of the window opens any file (the directory policy is for scripts and the server)
     std::string error;
     ed::Document* doc = session_->openDocument(canonical, &error, false);
@@ -1388,10 +2064,10 @@ void EditorFrame::newDefinition()
 
 void EditorFrame::refreshTree(EditorTab& tab)
 {
-    // only the layers of this Definition File are in the tree
+    // only the layers of this Definition File are in the tree; the caller selects again
     const std::set<LayerId> ids = tab.doc->layerIds;
     tree_->setLayerFilter([ids](const Layer& layer) { return ids.count(layer.id) != 0; });
-    tree_->setDefinition(&definition_);
+    tree_->setDefinition(&definition_, true);
     tree_->setRootLabel(wxString::FromUTF8(tab.doc->name.empty() ? tab.doc->file.filename().string() : tab.doc->name));
 }
 
@@ -1400,6 +2076,18 @@ void EditorFrame::showLayer(EditorTab& tab, const Layer& layer)
     tab.doc->shownLayer = layer.id;
     tab.canvas->setLayers({CanvasLayer{&layer, 0, 0, 0, 0}});
     updateInfo(tab);
+}
+
+void EditorFrame::repointCanvases()
+{
+    // A layer added, removed or put back by undo moves the layers in memory.
+    // Every canvas points at its layer again, the hidden tabs too: a canvas
+    // that kept an old pointer would crash at its next frame.
+    for (const auto& page : tabs_) {
+        Layer* layer = page->doc->shownLayer != 0 ? definition_.findLayer(page->doc->shownLayer) : nullptr;
+        if (layer != nullptr) showLayer(*page, *layer);
+        else page->canvas->setLayers({});
+    }
 }
 
 void EditorFrame::updateInfo(EditorTab& tab)
@@ -1420,6 +2108,8 @@ void EditorFrame::updateInfo(EditorTab& tab)
 
 bool EditorFrame::closeTab(EditorTab& tab, bool askToSave)
 {
+    // The question about saving sees a value typed without Enter.
+    properties_->commitTypedValue();
     if (askToSave && tab.doc->modified()) {
         const int answer = askSave(this, tab);
         if (answer == wxID_CANCEL) return false;
@@ -1459,6 +2149,9 @@ void EditorFrame::afterTabClosed(EditorTab* tab)
 
 bool EditorFrame::save(EditorTab& tab, bool saveAs)
 {
+    // A value typed in the property grid (without Enter) belongs to the
+    // document before the file is written.
+    properties_->commitTypedValue();
     std::filesystem::path target = tab.doc->file;
     if (saveAs || target.empty()) {
         wxFileDialog dialog(this, "Save Definition File", "", tab.doc->name + ".xml",
@@ -1485,6 +2178,7 @@ bool EditorFrame::save(EditorTab& tab, bool saveAs)
 
 bool EditorFrame::saveSnapshot(EditorTab& tab)
 {
+    properties_->commitTypedValue(); // the picture shows a value typed without Enter too
     wxFileDialog dialog(this, "Save a snapshot of the layer", "", tab.doc->name + ".png", "PNG image (*.png)|*.png|All files (*.*)|*.*",
                         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dialog.ShowModal() != wxID_OK) return false;
@@ -1553,6 +2247,29 @@ void EditorFrame::updateUndoTools()
     const EditorTab* tab = currentTab();
     toolBar_->EnableTool(ID_UNDO, tab != nullptr && tab->doc->history.canUndo());
     toolBar_->EnableTool(ID_REDO, tab != nullptr && tab->doc->history.canRedo());
+}
+
+bool EditorFrame::selectionKeys() const
+{
+    // a panel that takes text: its keys stay its own
+    const wxWindow* typing[] = {properties_, history_, console_, log_};
+    for (const wxWindow* panel : typing) {
+        if (panel != nullptr && focusIsInside(panel)) return false;
+    }
+    return !tree_->filterHasFocus();
+}
+
+void EditorFrame::migrateLayout(std::uint32_t /*savedVersion*/)
+{
+    // The first builds shared the right dock equally, so the Properties pane
+    // sat at its minimum height. A layout that still has both shares untouched
+    // gets the current default; a splitter the person moved stays as it is.
+    wxAuiPaneInfo& properties = manager().GetPane("properties");
+    wxAuiPaneInfo& history = manager().GetPane("history");
+    if (!properties.IsOk() || !history.IsOk()) return;
+    if (properties.dock_proportion != kEqualShare || history.dock_proportion != kEqualShare) return;
+    properties.dock_proportion = kPropertiesShare;
+    history.dock_proportion = kHistoryShare;
 }
 
 // ---------------------------------------------------------------------------
@@ -1710,23 +2427,90 @@ void EditorFrame::deleteLayer(EditorTab& tab, Layer& layer)
     run("layer.delete", ed::object({{"layer", layer.id}}));
 }
 
-void EditorFrame::onPropertyEdited(EditorTab& /*tab*/, const Widget* widget, const std::string& name, const std::string& raw)
+bool EditorFrame::onPropertyEdited(const Widget* widget, const std::string& name, const std::string& raw, std::string& error)
 {
-    if (editingBlocked()) return;
+    const auto refused = [&error](const std::string& reason) {
+        error = reason;
+        logger()->warn("{}", reason);
+        return false;
+    };
+    if (editingBlocked()) return refused("a script is running: the document cannot be edited until it ends");
     Layer* layer = nullptr;
     for (auto& candidate : definition_.layers) {
         if (candidate.findWidget(widget->id) == widget) layer = &candidate;
     }
-    if (layer == nullptr) return;
+    if (layer == nullptr) return refused("the widget is no longer in the Definition File");
+    // The command names the document of the widget: it holds even when another
+    // tab became current meanwhile (a value typed without Enter and applied at
+    // the switch of the tab).
+    ed::Value target = ed::object({{"layer", layer->id}, {"widget", widget->id}});
+    if (const ed::Document* doc = session_->documentOfLayer(layer->id); doc != nullptr) target["document"] = doc->name;
+    // the command layer checks the value against the catalogue: a bad one is refused, and the
+    // grid shows the old value again; run() already put the reason into the status bar and the Output pane
+    ed::CommandResult result;
     if (name == "Name") {
-        if (raw.empty() || raw == widget->name) return;
-        const ed::CommandResult result = run("widget.rename", ed::object({{"layer", layer->id}, {"widget", widget->id}, {"name", raw}}));
-        if (!result.ok) tree_->selectWidget(*layer, widget);
-        return;
+        if (raw.empty()) return refused("the name of a widget cannot be empty");
+        if (raw == widget->name) return true; // nothing changes
+        ed::Value args = target;
+        args["name"] = raw;
+        result = run("widget.rename", std::move(args));
+    } else {
+        ed::Value args = target;
+        args["name"] = name;
+        args["value"] = raw;
+        result = run("param.set", std::move(args));
     }
-    // the command checks the value against the catalogue: a bad one is refused, the grid shows the old value again
-    const ed::CommandResult result = run("param.set", ed::object({{"layer", layer->id}, {"widget", widget->id}, {"name", name}, {"value", raw}}));
-    if (!result.ok && properties_->widget() != nullptr) properties_->refreshValues();
+    if (result.ok) return true;
+    error = result.message;
+    if (!result.hint.empty()) error += ". " + result.hint;
+    return false;
+}
+
+bool EditorFrame::onLayerEdited(const Layer* layer, const std::string& name, const std::string& raw, std::string& error)
+{
+    const auto refused = [&error](const std::string& reason) {
+        error = reason;
+        logger()->warn("{}", reason);
+        return false;
+    };
+    if (editingBlocked()) return refused("a script is running: the document cannot be edited until it ends");
+    Layer* current = definition_.findLayer(layer->id);
+    if (current == nullptr) return refused("the layer is no longer in the Definition File");
+    std::string_view key;
+    if (name == "Name") key = "name";
+    else if (name == "AppliID") key = "appli_id";
+    else if (name == "Width") key = "width";
+    else if (name == "Height") key = "height";
+    else if (name == "ContextNumber") key = "context";
+    else return true; // not a property of a layer the command layer knows
+    ed::Value args = ed::object({{"layer", current->id}});
+    // the command names the document of the layer (see onPropertyEdited)
+    if (const ed::Document* doc = session_->documentOfLayer(current->id); doc != nullptr) args["document"] = doc->name;
+    if (key == "name") {
+        if (raw == current->name) return true;
+        args["name"] = raw;
+    } else {
+        // whole numbers (1/100 mm for the size); the command layer refuses the impossible ones
+        const std::optional<std::int64_t> value = parseInteger(raw);
+        if (!value.has_value() || *value < 0) return refused(name + ": a whole number of 0 or more is expected");
+        const std::int64_t before = key == "width" ? current->width
+                                   : key == "height" ? current->height
+                                   : key == "appli_id" ? static_cast<std::int64_t>(current->appliId)
+                                                       : static_cast<std::int64_t>(current->context);
+        if (*value == before) return true; // nothing changes
+        args[std::string(key)] = *value;
+    }
+    const ed::CommandResult result = run("layer.set", args);
+    if (result.ok) return true;
+    error = result.message;
+    if (!result.hint.empty()) error += ". " + result.hint;
+    return false;
+}
+
+void EditorFrame::onValueRefused(const std::string& message)
+{
+    // the row shows the old value again (marked); the reason stays in the status bar until the next message
+    setStatusText("Not applied: " + wxString::FromUTF8(message));
 }
 
 void EditorFrame::onDragStarted(EditorTab& /*tab*/, Layer& layer, Widget& widget)
@@ -1743,12 +2527,14 @@ void EditorFrame::onDragged(EditorTab& /*tab*/, Layer& layer, Widget& widget, st
     run("widget.move", ed::object({{"layer", layer.id}, {"widget", widget.id}, {"x", x}, {"y", y}}));
 }
 
-void EditorFrame::onDragEnded(EditorTab& /*tab*/, Layer& /*layer*/, Widget& /*widget*/)
+void EditorFrame::onDragEnded(EditorTab& tab, Layer& layer, Widget& widget)
 {
     if (!dragging_) return;
     dragging_ = false;
     session_->endGroup();
-    refreshAfterChange();
+    // the move is one entry of the history: titles, tools and history follow (the tree shows no positions)
+    const ed::ChangeNotice notice{ed::ChangeNotice::Kind::ParamsChanged, tab.doc, layer.id, widget.id};
+    refreshAfterChange(notice);
 }
 
 // ---------------------------------------------------------------------------
@@ -1862,6 +2648,8 @@ void EditorFrame::onSpecification(wxCommandEvent&)
 
 void EditorFrame::onClose(wxCloseEvent& event)
 {
+    // a value typed in the property grid is applied first: the question about saving sees it
+    if (properties_ != nullptr) properties_->commitTypedValue();
     // the automated screenshot runs close without asking (their documents are not kept)
     if (startup().screenshotMode()) {
         if (script_ != nullptr && script_->busy()) {

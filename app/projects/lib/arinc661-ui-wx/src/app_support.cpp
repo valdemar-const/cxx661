@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
+#include <utility>
 #include <vector>
 
 #include <wx/aboutdlg.h>
@@ -120,7 +122,9 @@ wxImage captureWindow(AuiFrame* frame)
         if (!picture.IsOk()) return picture;
     }
     for (LayerCanvas* canvas : frame->canvases()) {
-        if (canvas == nullptr || !canvas->IsShown()) continue;
+        // a canvas of a hidden tab is "shown" by itself: only a canvas that is
+        // on screen has a place in the picture (it would cover the shown one)
+        if (canvas == nullptr || !canvas->IsShownOnScreen()) continue;
         const wxImage gl = canvas->captureImage();
         if (!gl.IsOk()) continue;
         const wxPoint inFrame = canvas->ClientToScreen(wxPoint(0, 0)) - rect.GetTopLeft();
@@ -491,21 +495,88 @@ wxString AuiFrame::settingsPath(const wxString& key) const
     return "/" + settingsSection() + "/" + key;
 }
 
+namespace {
+wxString joinLayout(const wxString& perspective);
+} // namespace
+
 void AuiFrame::savePerspective()
 {
     wxConfigBase* config = wxConfigBase::Get();
-    if (config == nullptr || !shown_ || startup_.screenshotMode()) return; // checks never change the settings
-    config->Write(settingsPath("Layout"), manager_.SavePerspective());
+    if (config == nullptr || !shown_ || startup_.screenshotMode() || forcedLayout_) return; // checks never change the settings
+    config->Write(settingsPath("Layout"), joinLayout(manager_.SavePerspective()));
     config->Flush();
 }
 
+namespace {
+
+/// The layout CXX661_LAYOUT names: the text of the variable itself, or the
+/// first "Layout=" entry of a settings file when it starts with '@' (a
+/// person's ~/.config/cxx661.conf reproduces the arrangement of a report).
+/// Empty when the variable is not set or cannot be read.
+wxString forcedLayout()
+{
+    const char* value = std::getenv("CXX661_LAYOUT");
+    if (value == nullptr) return wxString();
+    wxString text = wxString::FromUTF8(value);
+    if (text.StartsWith("@")) {
+        std::ifstream in(text.Mid(1).ToStdString());
+        if (!in) return wxString();
+        std::string file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        text = wxString::FromUTF8(file);
+    }
+    const int start = text.Find("Layout=");
+    if (start == wxNOT_FOUND) return text;
+    wxString layout = text.Mid(static_cast<std::size_t>(start) + 7);
+    const int end = layout.Find('\n');
+    if (end != wxNOT_FOUND) layout.erase(static_cast<std::size_t>(end));
+    return layout;
+}
+
+/// A saved layout starts with "cxx661-layout-<version>:"; a layout without
+/// the prefix comes from the first builds (version 1). Returns the
+/// perspective and the number of the arrangement rules it was saved with.
+std::pair<wxString, std::uint32_t> splitLayout(const wxString& saved)
+{
+    const wxString prefix = "cxx661-layout-";
+    if (saved.StartsWith(prefix)) {
+        const wxString rest = saved.Mid(prefix.length());
+        const int colon = rest.Find(':');
+        long version = 0;
+        if (colon > 0 && rest.Left(static_cast<std::size_t>(colon)).ToLong(&version)) {
+            return {rest.Mid(static_cast<std::size_t>(colon) + 1), static_cast<std::uint32_t>(version)};
+        }
+    }
+    return {saved, 1};
+}
+
+/// The layout as the settings hold it: the number of the rules, then the perspective.
+wxString joinLayout(const wxString& perspective)
+{
+    return "cxx661-layout-" + wxString::Format("%u", AuiFrame::layoutVersion) + ":" + perspective;
+}
+
+} // namespace
+
 void AuiFrame::restorePerspective()
 {
+    const auto apply = [this](const wxString& saved) {
+        const auto [perspective, version] = splitLayout(saved);
+        applyPerspective(perspective);
+        // saved before the current arrangement rules: the window adapts it
+        if (version < layoutVersion) migrateLayout(version);
+    };
+    // CXX661_LAYOUT puts a saved arrangement back even in a screenshot run
+    // (the checks of a report see what the person sees); a forced layout is never saved
+    if (const wxString forced = forcedLayout(); !forced.empty()) {
+        forcedLayout_ = true;
+        apply(forced);
+        return;
+    }
     if (startup_.screenshotMode()) return; // the checks see the default layout
     wxConfigBase* config = wxConfigBase::Get();
     wxString saved;
     if (config == nullptr || !config->Read(settingsPath("Layout"), &saved) || saved.empty()) return;
-    applyPerspective(saved);
+    apply(saved);
 }
 
 void AuiFrame::applyPerspective(const wxString& saved)
@@ -531,7 +602,7 @@ void AuiFrame::applyPerspective(const wxString& saved)
 
 void AuiFrame::resetPerspective()
 {
-    if (!startup_.screenshotMode()) { // checks never touch the settings
+    if (!startup_.screenshotMode() && !forcedLayout_) { // checks never touch the settings
         wxConfigBase* config = wxConfigBase::Get();
         if (config != nullptr) {
             config->DeleteEntry(settingsPath("Layout"));

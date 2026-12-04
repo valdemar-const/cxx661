@@ -4,6 +4,7 @@
 // layout, status bar), and logging into a panel.
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -177,12 +178,20 @@ public:
     /// Remembers the current pane layout (screenshot runs do not touch the settings).
     void savePerspective();
     /// Applies the remembered layout (nothing when none was saved yet).
+    /// CXX661_LAYOUT=<layout> or CXX661_LAYOUT=@<settings file> applies that
+    /// arrangement instead, in screenshot runs too: the check of a report
+    /// sees what the person sees, and the settings stay untouched.
+    /// A layout saved by an older build follows the current arrangement
+    /// rules after migrateLayout().
     void restorePerspective();
     /// Applies a saved layout: the panes it names take its state, the others
     /// keep the visibility they were added with.
     void applyPerspective(const wxString& saved);
     /// Goes back to the default arrangement at once and forgets the saved one.
     void resetPerspective();
+    /// Number of the arrangement rules the window is built with. A saved
+    /// layout remembers its number: a lower one gets migrateLayout().
+    static constexpr std::uint32_t layoutVersion = 2;
 
     // --- status bar -----------------------------------------------------------
     /// Status bar with the given fields; the first one stretches.
@@ -208,8 +217,14 @@ public:
     static wxString aboutText(const wxString& program);
 
 protected:
+    /// A layout saved with the arrangement rules of an older build was just
+    /// applied: the window moves what the newer rules arrange differently
+    /// (the default share of the panes that were never resized by hand).
+    virtual void migrateLayout(std::uint32_t savedVersion) { wxUnusedVar(savedVersion); }
     /// Key of a setting of this window ("/editor/Layout").
     [[nodiscard]] wxString settingsPath(const wxString& key) const;
+    /// Text of a field of the status bar (the self-checks read what the person would read).
+    [[nodiscard]] wxString statusText(int field = 0) const { return status_ != nullptr ? status_->GetStatusText(field) : wxString(); }
     /// Closing: the derived class vetoes the event or calls closeWindow().
     virtual void onClose(wxCloseEvent& event);
     /// Saves the layout, releases the panes and destroys the window.
@@ -252,6 +267,8 @@ private:
     std::string dumpFile_;
     // the arrangement the window was built with (put back by "Reset layout")
     wxString defaultPerspective_;
+    // CXX661_LAYOUT applied a saved arrangement: it is shown but never saved over the settings
+    bool forcedLayout_{false};
 };
 
 } // namespace arinc661::wxui

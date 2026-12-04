@@ -405,6 +405,15 @@ void registerLayerCommands(CommandRegistry& registry)
                          return CommandResult::failure("BAD_PARAM", "нечего изменять: укажите name, width, height, appli_id или context",
                                                        "параметры слоя: layer.get{layer=" + std::to_string(layer->id) + "}");
                      }
+                     // a layer without area cannot be drawn: its size stays positive
+                     for (const char* key : {"width", "height"}) {
+                         if (has(args, key) && intOr(args, key, 1) < 1) {
+                             CommandResult bad = CommandResult::failure("BAD_VALUE", std::string("размер слоя (") + key + ") должен быть больше 0",
+                                                                         "пример: layer.set{" + std::string(key) + "=10000}");
+                             bad.next.push_back({"layer.get{layer=" + std::to_string(layer->id) + "}", "параметры слоя"});
+                             return bad;
+                         }
+                     }
                      session.beginChange("layer.set", "изменён слой " + std::to_string(layer->id), args, *doc, layer->id);
                      if (has(args, "name")) layer->name = stringOr(args, "name", layer->name);
                      if (has(args, "width")) layer->width = intOr(args, "width", layer->width);

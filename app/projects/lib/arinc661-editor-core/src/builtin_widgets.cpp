@@ -141,7 +141,8 @@ void registerWidgetCommands(CommandRegistry& registry)
                    {"y", ParamType::Integer, false, "PosY, 1/100 мм", {}, "", "500"},
                    {"name", ParamType::String, false, "имя виджета", {}, "", "\"button1\""},
                    {"id", ParamType::Integer, false, "идентификатор (по умолчанию первый свободный)", {}, "", ""},
-                   {"params", ParamType::Object, false, "начальные значения параметров", {}, "describe(\"A661_PUSH_BUTTON\")", ""}},
+                   {"params", ParamType::Object, false, "начальные значения параметров", {}, "describe(\"A661_PUSH_BUTTON\")", ""},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
                   widgetKeys(true), "widget.add{type=\"A661_PUSH_BUTTON\"}", true, {"param.set", "widget.move", "widget.delete", "describe"}},
                  [reg](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -252,7 +253,8 @@ void registerWidgetCommands(CommandRegistry& registry)
                    {"before", ParamType::Integer, false, "вставить перед этим виджетом", {}, "widgets.tree{}", ""},
                    {"after", ParamType::Integer, false, "вставить после этого виджета", {}, "widgets.tree{}", ""},
                    {"x", ParamType::Integer, false, "новая PosX", {}, "", ""},
-                   {"y", ParamType::Integer, false, "новая PosY", {}, "", ""}},
+                   {"y", ParamType::Integer, false, "новая PosY", {}, "", ""},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
                   widgetKeys(false), "local b = widget.add{type=\"A661_PUSH_BUTTON\"}\nwidget.move{widget=b.data.id, x=2500, y=3000}", true, {"widget.get", "widget.add"}},
                  [](EditorSession& session, const Value& args) {
                      CommandResult failure;
@@ -452,7 +454,8 @@ void registerParamCommands(CommandRegistry& registry)
                   "Значение параметра виджета: текст из DF и разобранное значение; для цвета, шрифта и стиля линии — имя из таблицы графики и RGB.",
                   {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
                    {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
-                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{widget=1}", ""}},
+                   {"name", ParamType::String, true, "имя параметра", {}, "params.list{widget=1}", ""},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
                   {key("layer", kInteger, "слой"), key("widget", kInteger, "идентификатор виджета"), key("type", kString, "тип виджета"),
                    key("name", kString, "имя параметра"), key("raw", kString, "текст из DF (null: параметр не задан)", true), key("value", kInteger, "разобранное значение: число, строка, массив или null", true),
                    key("param", kObject, "описание параметра из каталога", true), key("resolved", kObject, "для цвета/шрифта: {index, name, rgb?}", true)},
@@ -511,7 +514,8 @@ void registerParamCommands(CommandRegistry& registry)
                   {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
                    {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
                    {"name", ParamType::String, true, "имя параметра", {}, "params.list{widget=1}", ""},
-                   {"value", ParamType::Any, false, "новое значение", {}, "describe(\"A661_PUSH_BUTTON.Visible\")", ""}},
+                   {"value", ParamType::Any, false, "новое значение", {}, "describe(\"A661_PUSH_BUTTON.Visible\")", ""},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
                   {key("layer", kInteger, "слой"), key("widget", kInteger, "идентификатор виджета"), key("name", kString, "имя параметра"),
                    key("raw", kString, "текст, записанный в DF"), key("value", kInteger, "разобранное значение: число, строка, массив"),
                    key("unchanged", kBoolean, "значение уже стояло", true), key("resolved", kObject, "для цвета/шрифта: {index, name, rgb?}", true)},

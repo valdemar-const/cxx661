@@ -2,7 +2,9 @@
 // the ARINC 661 XML Definition Files with a tree, a property table and a
 // graphical panel; starts the server and the client on the edited file.
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
+#include <string_view>
 
 #include <wx/frame.h>
 
@@ -17,6 +19,18 @@ using namespace arinc661;
 using arinc661::wxui::EditorFrame;
 using arinc661::wxui::StartupOptions;
 using arinc661::wxui::ToolkitApp;
+
+#ifdef __WXGTK__
+// CXX661_SMOKE=keys hands key events to the widgets by hand (EditorFrame::smokeKeys).
+// The input method of the desktop must not take them for a composition: the
+// run takes the plain one. The variable is read before GTK starts.
+const bool plainInputMethod = [] {
+    if (const char* smoke = std::getenv("CXX661_SMOKE"); smoke != nullptr && std::string_view(smoke) == "keys") {
+        setenv("GTK_IM_MODULE", "gtk-im-context-simple", 1);
+    }
+    return true;
+}();
+#endif
 
 wxFrame* makeFrame(const StartupOptions& startup, const std::filesystem::path& configPath)
 {

@@ -193,8 +193,16 @@ private:
     editor::CommandResult run(std::string_view name, editor::Value args = editor::Value::object());
     /// The session changed (GUI, script or server): the windows follow.
     void onChanged(const editor::ChangeNotice& notice);
-    /// Tree, canvas, properties, titles, history and tools after any change of the current document.
-    void refreshAfterChange();
+    /// Tree, canvas, properties, titles, history and tools after a change of the current document.
+    /// A change of parameters keeps the tree; anything else rebuilds it.
+    void refreshAfterChange(const editor::ChangeNotice& notice);
+    /// The change a grid event started: the windows follow once that event is over
+    /// (the property grid is never rebuilt or refilled inside its own event).
+    void followDeferredChange();
+    /// Whether the arrow keys, Delete and Escape now act on the selection: the focus is in
+    /// the tree (outside its filter box), on the canvas or on the window itself. In the
+    /// property grid, the history, the console and the output the same keys edit text there.
+    [[nodiscard]] bool selectionKeys() const;
     /// The local management server: start, stop, the address in the status bar.
     void startServer();
     void stopServer();
@@ -209,6 +217,11 @@ private:
     void runSmoke(const char* name, std::function<void(const SmokeCheck&)> checks);
     /// CXX661_SMOKE=feedback: rollback, Lua error hints, warnings, rect/scale screenshot, colours by name.
     void smokeFeedback();
+    /// CXX661_SMOKE=grid: the property grid is driven the way the keyboard does; every edit applies.
+    void smokeGrid();
+    /// CXX661_SMOKE=keys: the rows of a new push button are edited with the clicks and
+    /// the keys GTK hands to the widgets; the model, the grid and the canvas follow.
+    void smokeKeys();
 
     EditorTab* currentTab() const;
     EditorTab* tabForPage(wxWindow* page) const;
@@ -229,6 +242,10 @@ private:
     bool saveSnapshot(EditorTab& tab);
     void refreshTree(EditorTab& tab);
     void showLayer(EditorTab& tab, const Layer& layer);
+    /// Points every canvas (the hidden tabs too) at its layer again: after a
+    /// document was opened or closed, a layer added or removed, undo or redo
+    /// the layers sit at other places in memory.
+    void repointCanvases();
     void updateInfo(EditorTab& tab);
     void undo(EditorTab& tab);
     void redo(EditorTab& tab);
@@ -253,7 +270,12 @@ private:
     void deleteWidget(EditorTab& tab, Layer& layer, Widget& widget);
     void deleteLayer(EditorTab& tab, Layer& layer);
     void deleteSelection();
-    void onPropertyEdited(EditorTab& tab, const Widget* widget, const std::string& name, const std::string& rawText);
+    /// A row of the property grid changed: the command layer applies it. Returns false and fills `error` when it refuses.
+    bool onPropertyEdited(const Widget* widget, const std::string& name, const std::string& rawText, std::string& error);
+    /// A property of the layer changed in the grid (Name, AppliID, Width, Height, ContextNumber).
+    bool onLayerEdited(const Layer* layer, const std::string& name, const std::string& rawText, std::string& error);
+    /// The property grid refused a typed value: the reason goes to the status bar and the Output pane.
+    void onValueRefused(const std::string& message);
     void onDragStarted(EditorTab& tab, Layer& layer, Widget& widget);
     void onDragged(EditorTab& tab, Layer& layer, Widget& widget, std::int64_t x, std::int64_t y);
     void onDragEnded(EditorTab& tab, Layer& layer, Widget& widget);
@@ -269,6 +291,9 @@ private:
     void onSpecification(wxCommandEvent&);
     void onClose(wxCloseEvent&) override;
     [[nodiscard]] wxString settingsSection() const override { return "editor"; }
+    /// Layouts saved before Properties took the larger share of the right dock
+    /// get that share, unless the person moved the splitter between the two panes.
+    void migrateLayout(std::uint32_t savedVersion) override;
 
     EditorConfig config_;
     CdsDefinition definition_;
@@ -289,6 +314,9 @@ private:
     bool snapToGrid_{false};
     bool showGrid_{false};
     bool dragging_{false}; // a drag (or nudge) records its entry: the view is refreshed at its end
+    // the change a grid event started: the windows follow when that event is over
+    bool refreshDeferred_{false};
+    editor::ChangeNotice deferredNotice_{editor::ChangeNotice::Kind::ParamsChanged};
     // the command layer and its front ends
     std::unique_ptr<editor::EditorSession> session_;
     editor::CommandRegistry registry_;

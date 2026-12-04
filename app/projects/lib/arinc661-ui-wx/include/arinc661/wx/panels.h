@@ -107,10 +107,14 @@ private:
 /// Icon of a widget by its category in the catalogue.
 [[nodiscard]] ARINC661_UI_WX_API wxBitmapBundle widgetIcon(std::string_view arincType);
 
+/// Whether the keyboard focus is in `window` itself or in one of its children.
+[[nodiscard]] ARINC661_UI_WX_API bool focusIsInside(const wxWindow* window);
+
 /// Title line of a panel: an icon, a title and a muted subtitle.
 class HeaderLine final : public wxPanel {
 public:
     explicit HeaderLine(wxWindow* parent);
+    /// Shows the icon and the texts (nothing moves when they did not change).
     void set(const wxBitmapBundle& icon, const wxString& title, const wxString& subtitle);
     void clear();
 
@@ -132,7 +136,10 @@ public:
     /// `rootLabel` is shown unless empty ("Layers", the name of a DF ...).
     explicit WidgetTreePanel(wxWindow* parent, const wxString& rootLabel = "Layers");
     ~WidgetTreePanel() override;
-    void setDefinition(CdsDefinition* def);
+    /// Fills the tree from the definition. The cleared selection is reported
+    /// (the panels empty) unless `reselecting`: the caller selects again
+    /// what stays selected, so the panels keep their content meanwhile.
+    void setDefinition(CdsDefinition* def, bool reselecting = false);
     /// Only the layers accepted by the filter are shown (nullptr: every layer).
     void setLayerFilter(std::function<bool(const Layer&)> filter) { layerFilter_ = std::move(filter); }
     /// Root text of the tree (name of the opened Definition File).
@@ -145,9 +152,17 @@ public:
     void clearSelection();
     /// Puts the keyboard focus into the filter box.
     void focusFilter();
+    /// The keyboard focus is in the filter box (its keys edit the text, not the selection).
+    [[nodiscard]] bool filterHasFocus() const;
 
     [[nodiscard]] const Layer* selectedLayer() const;
     [[nodiscard]] const Widget* selectedWidget() const;
+    /// Identifiers of the selected node. They stay right after undo or redo put
+    /// the layers back as other objects (the pointers above do not).
+    [[nodiscard]] LayerId selectedLayerId() const;
+    [[nodiscard]] WidgetId selectedWidgetId() const;
+    /// Text of the selected node in the first column (what the person reads); empty when nothing is selected.
+    [[nodiscard]] wxString selectedText() const;
 
     /// A node was selected (nullptr, nullptr: nothing selected).
     std::function<void(const Layer*, const Widget*)> onSelect;
@@ -189,46 +204,95 @@ private:
 
 /// Parameters of one widget (or of a layer) in a property grid with the
 /// columns "Property" and "Value", grouped (Identification, Layout,
-/// Appearance, Parameters) and a help box describing the selected row.
+/// Appearance, Parameters). The grid fills its panel; the help of a row
+/// appears as a tool tip. In the editor the rows are editable: the command
+/// layer applies a change at once, a typed value is committed when the
+/// selection moves elsewhere (as with Enter), and a refused value returns
+/// to the old one with the reason.
 class PropertyPanel final : public wxPanel {
 public:
     explicit PropertyPanel(wxWindow* parent);
     /// The catalogue the parameters of the shown widgets come from.
     void setCatalog(const WidgetCatalog* catalog);
     void setEditable(bool editable);
-    /// Shows a widget; `layer` names the layer it belongs to (subtitle).
+    /// Shows a widget; `layer` names the layer it belongs to (subtitle). The
+    /// same widget again only re-reads the values: scroll and selection stay.
     void showWidget(const Widget* widget, const Layer* layer = nullptr);
+    /// Shows the properties of a layer (Name, ID, AppliID, Width, Height, ContextNumber).
     void showLayer(const Layer* layer);
+    /// Shows nothing.
     void clear();
-    /// Re-reads the values from the widget (after a change elsewhere).
+    /// Re-reads the values from the model into the rows shown (after a change
+    /// elsewhere); the scroll and the selection stay.
     void refreshValues();
+    /// Applies the value typed in the open editor of a row (as Enter does),
+    /// before any other action of the user changes the document or closes it.
+    void commitTypedValue();
     [[nodiscard]] const Widget* widget() const { return widget_; }
     [[nodiscard]] const Layer* layer() const { return layer_; }
+    /// The grid itself: the self-checks open an editor and type into it the way the keyboard does.
+    [[nodiscard]] wxPropertyGrid* grid() const { return grid_->GetGrid(); }
+    /// A value typed in the grid is being applied: the panel must not be
+    /// rebuilt or refilled until the event of the grid is over.
+    [[nodiscard]] bool insideEdit() const { return insideEdit_; }
 
-    /// A parameter was edited (editor). Receives the raw text.
-    std::function<void(const Widget*, const std::string& name, const std::string& rawText)> onChange;
+    /// A parameter of the widget was edited in the grid. Returns false and
+    /// fills `error` when the editor refuses the value; receives the raw text.
+    std::function<bool(const Widget*, const std::string& name, const std::string& rawText, std::string& error)> onChange;
+    /// A property of the layer was edited in the grid (same contract).
+    std::function<bool(const Layer*, const std::string& name, const std::string& rawText, std::string& error)> onLayerChange;
+    /// The event of the grid is over: the windows follow the change now (never inside the event).
+    std::function<void()> onEditSettled;
+    /// A typed value was refused; `message` says why (the row shows the old value again).
+    std::function<void(const std::string& message)> onRefused;
 
 private:
+    enum class Show { None, Widget, Layer, Empty };
     void onPropertyChange(wxPropertyGridEvent&);
-    void onPropertyChanging(wxPropertyGridEvent&);
+    /// Applies the value typed in the open editor (as Enter does); false when
+    /// the grid itself refused it.
+    bool commitPendingEdit();
+    /// Carries out what was asked for while a typed value was being applied.
+    void applyPending();
+    /// Puts back the value of the model into the edited row after a refusal.
+    void restoreRow(const std::string& name);
+    /// The header line of the widget or the layer shown.
+    void updateHeader();
+    [[nodiscard]] const WidgetCatalog& usedCatalog() const;
 
     const WidgetCatalog* catalog_{nullptr};
     const Widget* widget_{nullptr};
-    const Layer* layer_{nullptr};
+    const Layer* widgetLayer_{nullptr}; // the layer of the shown widget (subtitle)
+    const Layer* layer_{nullptr};       // the layer whose properties are shown
     bool editable_{false};
+    bool insideEdit_{false};            // a typed value is being applied: no rebuild, no refill
+    bool inCallback_{false};            // inside onChange / onLayerChange (a nested event changes nothing)
+    Show pending_{Show::None};          // what was asked for while a typed value was applied
+    const Widget* pendingWidget_{nullptr};
+    const Layer* pendingLayer_{nullptr};
     HeaderLine* header_{nullptr};
     wxPropertyGridManager* grid_{nullptr};
 };
 
-/// Fills a property grid with the parameters of a widget.
+/// Fills a property grid with the parameters of a widget. With `update` the
+/// rows stay (scroll, selection) and only their values and colours change.
 ARINC661_UI_WX_API void populatePropertyGrid(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog,
-                                             bool editable);
-/// Fills a property grid with the parameters of a layer (ContextNumber, Width, Height ...).
-ARINC661_UI_WX_API void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer);
-/// Property grid row for a parameter, by its wire type (drop down for the enumerated types).
+                                             bool editable, bool update = false);
+/// Fills a property grid with the properties of a layer (ContextNumber, Width, Height ...); editable in the editor.
+ARINC661_UI_WX_API void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer, bool editable = false, bool update = false);
+/// Property grid row for a parameter, by its wire type (drop down for the
+/// enumerated types, a text box for the others); the content of a message
+/// of the client uses it.
 ARINC661_UI_WX_API wxPGProperty* makeProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name);
+/// Property grid row the user edits a Definition File with: the choice list
+/// for the enumerated types, a check box for booleans, and text for every
+/// other type. Numbers stay as typed; the command layer validates the text,
+/// so nothing typed is dropped without a message.
+ARINC661_UI_WX_API wxPGProperty* makeEditProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name);
 /// Text of the value of a property grid row (the Definition File form).
 ARINC661_UI_WX_API std::string propertyText(const wxPGProperty* prop);
+/// Text of a row (the Definition File form) for a value the row is about to take.
+ARINC661_UI_WX_API std::string propertyText(const wxPGProperty* prop, const wxVariant& value);
 
 // ---------------------------------------------------------------------------
 // the UA test client

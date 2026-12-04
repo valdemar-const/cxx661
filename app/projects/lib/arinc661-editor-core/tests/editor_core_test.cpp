@@ -122,7 +122,7 @@ TEST_F(EditorCoreTest, DescribeWithoutArgumentIsAnOverview)
     EXPECT_EQ(at(r.value, "sections").size(), registry.categories().size());
     r = ok("describe", object({{"name", "widget.add"}}));
     EXPECT_EQ(at(r.value, "kind"), "command");
-    EXPECT_EQ(at(r.value, "signature"), "widget.add{layer?, type, parent?, before?, after?, x?, y?, name?, id?, params?}");
+    EXPECT_EQ(at(r.value, "signature"), "widget.add{layer?, type, parent?, before?, after?, x?, y?, name?, id?, params?, document?}");
     EXPECT_TRUE(at(r.value, "related").is_array());
 }
 
@@ -292,6 +292,29 @@ TEST_F(EditorCoreTest, WidgetOperations)
     EXPECT_EQ(session->widget(1, id), nullptr);
 }
 
+TEST_F(EditorCoreTest, ACommandNamesItsDocument)
+{
+    // An edit of the property grid names the document of the widget: it holds
+    // even when another document became current meanwhile (a value typed
+    // without Enter and applied when the person switched the tab).
+    const WidgetId id = newDfWithButton();
+    const std::string first = session->current()->name;
+    const std::size_t entries = session->current()->history.size();
+    ok("df.new");
+    ASSERT_NE(session->current()->name, first);
+    // without the document the layer is looked for in the current one
+    fail("param.set", object({{"layer", 1}, {"widget", id}, {"name", "PosX"}, {"value", 777}}), "NOT_FOUND");
+    ok("param.set", object({{"document", first}, {"layer", 1}, {"widget", id}, {"name", "PosX"}, {"value", 777}}));
+    EXPECT_EQ(session->layer(1)->findWidget(id)->posX(), 777);
+    ok("widget.move", object({{"document", first}, {"layer", 1}, {"widget", id}, {"x", 1500}}));
+    EXPECT_EQ(session->layer(1)->findWidget(id)->posX(), 1500);
+    CommandResult r = ok("param.get", object({{"document", first}, {"layer", 1}, {"widget", id}, {"name", "PosX"}}));
+    EXPECT_EQ(at(r.value, "raw"), "1500");
+    // the change lands in the history of its own document
+    EXPECT_EQ(session->documentByName(first)->history.size(), entries + 2);
+    EXPECT_FALSE(session->current()->history.canUndo());
+}
+
 TEST_F(EditorCoreTest, ValuesAreCheckedAgainstTheCatalogue)
 {
     const WidgetId id = newDfWithButton();
@@ -355,6 +378,10 @@ TEST_F(EditorCoreTest, Layers)
     EXPECT_EQ(second, 2u);
     EXPECT_EQ(session->layers(*session->current()).size(), 2u);
     ok("layer.set", object({{"layer", second}, {"width", 5000}}));
+    EXPECT_EQ(session->layer(second)->width, 5000);
+    fail("layer.set", object({{"layer", second}, {"height", 0}}), "BAD_VALUE"); // a layer needs an area
+    EXPECT_EQ(session->layer(second)->height, 10000);
+    fail("layer.set", object({{"layer", second}, {"width", -5}}), "BAD_VALUE");
     EXPECT_EQ(session->layer(second)->width, 5000);
     ok("layer.delete", object({{"layer", second}}));
     EXPECT_EQ(session->layer(second), nullptr);

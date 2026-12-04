@@ -78,12 +78,16 @@ private:
     LogPanel* panel_;
 };
 
-/// Node of the widget tree.
+/// Node of the widget tree. It keeps the identifiers next to the pointers:
+/// undo and redo put the layers back as other objects, and a node of the tree
+/// built before that still knows what it names.
 class NodeData final : public wxClientData {
 public:
-    NodeData(Layer* l, Widget* w) : layer(l), widget(w) {}
+    NodeData(Layer* l, Widget* w) : layer(l), widget(w), layerId(l != nullptr ? l->id : 0), widgetId(w != nullptr ? w->id : 0) {}
     Layer* layer;
     Widget* widget;
+    LayerId layerId;
+    WidgetId widgetId;
 };
 
 /// Columns of the output table.
@@ -312,6 +316,19 @@ wxString helpOf(const catalog::ParamDef& def)
     return help;
 }
 
+/// Text of a row of the layer grid (Name, ID, AppliID, Width, Height, ContextNumber): the
+/// value of the layer as the Definition File writes it.
+std::string layerRowText(const Layer& layer, std::string_view name)
+{
+    if (name == "Name") return layer.name;
+    if (name == "ID") return std::to_string(layer.id);
+    if (name == "AppliID") return std::to_string(layer.appliId);
+    if (name == "Width") return std::to_string(layer.width);
+    if (name == "Height") return std::to_string(layer.height);
+    if (name == "ContextNumber") return std::to_string(layer.context);
+    return {};
+}
+
 /// Categories of the widget chooser, in the order of the catalogue.
 constexpr catalog::WidgetCategory kCategories[] = {catalog::WidgetCategory::Container, catalog::WidgetCategory::Graphic,
                                                     catalog::WidgetCategory::Interactive, catalog::WidgetCategory::Map,
@@ -514,6 +531,16 @@ wxString widgetTypeName(std::string_view arincId)
     return wxString::FromUTF8(arincId.starts_with("A661_") ? arincId.substr(5) : arincId);
 }
 
+bool focusIsInside(const wxWindow* window)
+{
+    const wxWindow* focus = wxWindow::FindFocus();
+    while (focus != nullptr) {
+        if (focus == window) return true;
+        focus = focus->GetParent();
+    }
+    return false;
+}
+
 wxBitmapBundle widgetIcon(std::string_view arincType)
 {
     const catalog::WidgetDef* def = WidgetCatalog::forSupplement(8).find(arincType);
@@ -548,6 +575,8 @@ HeaderLine::HeaderLine(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 
 void HeaderLine::set(const wxBitmapBundle& icon, const wxString& title, const wxString& subtitle)
 {
+    // the same texts again (a value was refreshed): nothing moves
+    if (title_->GetLabel() == title && subtitle_->GetLabel() == subtitle && icon_->GetBitmap().IsOk()) return;
     icon_->SetBitmap(icon);
     title_->SetLabel(title);
     subtitle_->SetLabel(subtitle);
@@ -609,6 +638,11 @@ void WidgetTreePanel::focusFilter()
     filter_->SelectAll();
 }
 
+bool WidgetTreePanel::filterHasFocus() const
+{
+    return focusIsInside(filter_);
+}
+
 bool WidgetTreePanel::itemMatches(const Widget& widget, const wxString& needle) const
 {
     if (needle.IsEmpty()) return true;
@@ -631,11 +665,22 @@ wxTreeListItem WidgetTreePanel::appendWidgets(wxTreeListItem parent, Layer& laye
     return node;
 }
 
-void WidgetTreePanel::setDefinition(CdsDefinition* def)
+void WidgetTreePanel::setDefinition(CdsDefinition* def, bool reselecting)
 {
     def_ = def;
+    // the nodes are gone: with `reselecting` the cleared selection is not
+    // reported (the caller selects again right after, the panels keep their
+    // content), and the next selection is reported even for the same element
+    const bool wasQuiet = quiet_;
+    if (reselecting) quiet_ = true;
     tree_->DeleteAllItems();
-    notify(nullptr, nullptr);
+    quiet_ = wasQuiet;
+    if (reselecting) {
+        notifiedLayer_ = nullptr;
+        notifiedWidget_ = nullptr;
+    } else {
+        notify(nullptr, nullptr);
+    }
     if (def_ == nullptr) return;
     const wxTreeListItem root = tree_->GetRootItem();
     // several Definition Files: one node per file (the client), else the layers at the top (the editor)
@@ -670,9 +715,14 @@ void WidgetTreePanel::rebuildLayer(const Layer& layer)
 {
     const wxTreeListItem node = layerItem(layer);
     if (!node.IsOk()) {
-        setDefinition(def_);
+        setDefinition(def_, true);
         return;
     }
+    // the caller selects again: the cleared selection is not reported (the
+    // panels keep their content), and the next selection is reported even for
+    // the same element as before
+    const bool wasQuiet = quiet_;
+    quiet_ = true;
     tree_->Freeze();
     for (wxTreeListItem child = tree_->GetFirstChild(node); child.IsOk(); child = tree_->GetFirstChild(node)) {
         tree_->DeleteItem(child);
@@ -683,6 +733,9 @@ void WidgetTreePanel::rebuildLayer(const Layer& layer)
         appendWidgets(node, const_cast<Layer&>(layer), widget);
     }
     tree_->Thaw();
+    quiet_ = wasQuiet;
+    notifiedLayer_ = nullptr;
+    notifiedWidget_ = nullptr;
 }
 
 wxTreeListItem WidgetTreePanel::layerItem(const Layer& layer) const
@@ -823,6 +876,26 @@ const Widget* WidgetTreePanel::selectedWidget() const
     return data != nullptr ? data->widget : nullptr;
 }
 
+wxString WidgetTreePanel::selectedText() const
+{
+    const wxTreeListItem item = tree_->GetSelection();
+    return item.IsOk() ? tree_->GetItemText(item, 0) : wxString();
+}
+
+LayerId WidgetTreePanel::selectedLayerId() const
+{
+    const wxTreeListItem item = tree_->GetSelection();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
+    return data != nullptr ? data->layerId : 0;
+}
+
+WidgetId WidgetTreePanel::selectedWidgetId() const
+{
+    const wxTreeListItem item = tree_->GetSelection();
+    const auto* data = item.IsOk() ? static_cast<const NodeData*>(tree_->GetItemData(item)) : nullptr;
+    return data != nullptr ? data->widgetId : 0;
+}
+
 // ---------------------------------------------------------------------------
 // PropertyPanel
 // ---------------------------------------------------------------------------
@@ -832,16 +905,21 @@ PropertyPanel::PropertyPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     header_ = new HeaderLine(this);
     sizer->Add(header_, 0, wxEXPAND);
+    // no description box under the rows: it took a fixed hundred pixels of a
+    // small pane; the help of a row appears at the pointer instead
     grid_ = new wxPropertyGridManager(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                      wxPG_DESCRIPTION | wxPG_SPLITTER_AUTO_CENTER | wxPG_NO_INTERNAL_BORDER);
+                                      wxPG_SPLITTER_AUTO_CENTER | wxPG_NO_INTERNAL_BORDER);
     grid_->AddPage("Properties"); // the header needs a selected page
     grid_->SetColumnTitle(0, "Property");
     grid_->SetColumnTitle(1, "Value");
     grid_->GetGrid()->SetVerticalSpacing(FromDIP(2));
+    grid_->GetGrid()->SetExtraStyle(wxPG_EX_HELP_AS_TOOLTIPS);
     sizer->Add(grid_, 1, wxEXPAND);
-    SetSizer(sizer);
-    grid_->GetGrid()->Bind(wxEVT_PG_CHANGING, &PropertyPanel::onPropertyChanging, this);
-    grid_->GetGrid()->Bind(wxEVT_PG_CHANGED, &PropertyPanel::onPropertyChange, this);
+    SetSizer(sizer); // the panel lays its rows out again whenever its pane changes size
+    // The manager sends the events of its grid to itself (the event object is
+    // the manager), so the handler belongs to the manager: bound to the inner
+    // grid it would never be called, and no edit would ever apply.
+    grid_->Bind(wxEVT_PG_CHANGED, &PropertyPanel::onPropertyChange, this);
 }
 
 void PropertyPanel::setCatalog(const WidgetCatalog* catalog)
@@ -851,12 +929,27 @@ void PropertyPanel::setCatalog(const WidgetCatalog* catalog)
 
 void PropertyPanel::setEditable(bool editable)
 {
+    if (editable_ == editable) return;
     editable_ = editable;
+    // the rows take the state right away
+    if (widget_ != nullptr) populatePropertyGrid(grid_->GetGrid(), *widget_, usedCatalog(), editable_, true);
+    else if (layer_ != nullptr) populateLayerGrid(grid_->GetGrid(), *layer_, editable_, true);
+}
+
+const WidgetCatalog& PropertyPanel::usedCatalog() const
+{
+    return catalog_ != nullptr ? *catalog_ : WidgetCatalog::forSupplement(6);
 }
 
 void PropertyPanel::clear()
 {
+    if (insideEdit_) {
+        pending_ = Show::Empty;
+        return;
+    }
+    commitPendingEdit();
     widget_ = nullptr;
+    widgetLayer_ = nullptr;
     layer_ = nullptr;
     header_->clear();
     grid_->GetGrid()->Clear();
@@ -864,71 +957,158 @@ void PropertyPanel::clear()
 
 void PropertyPanel::showWidget(const Widget* widget, const Layer* layer)
 {
-    widget_ = widget;
-    layer_ = nullptr;
-    grid_->GetGrid()->Clear();
     if (widget == nullptr) {
-        header_->clear();
+        clear();
         return;
     }
-    std::string subtitle = std::string(widget->type) + "   ID " + std::to_string(widget->id);
-    if (layer != nullptr) subtitle += "   layer " + layer->name;
-    header_->set(widgetIcon(widget->type), widgetName(*widget), wxString::FromUTF8(subtitle));
-    const WidgetCatalog& catalog = catalog_ != nullptr ? *catalog_ : WidgetCatalog::forSupplement(6);
-    populatePropertyGrid(grid_->GetGrid(), *widget, catalog, editable_);
+    if (insideEdit_) {
+        pending_ = Show::Widget;
+        pendingWidget_ = widget;
+        pendingLayer_ = layer;
+        return;
+    }
+    if (widget_ == widget) {
+        // the same widget: the rows stay where they are (scroll, selection)
+        if (layer != nullptr) widgetLayer_ = layer;
+        refreshValues();
+        return;
+    }
+    commitPendingEdit(); // the value typed for the previous element is applied first
+    widget_ = widget;
+    widgetLayer_ = layer;
+    layer_ = nullptr;
+    updateHeader();
+    populatePropertyGrid(grid_->GetGrid(), *widget, usedCatalog(), editable_, false);
 }
 
 void PropertyPanel::showLayer(const Layer* layer)
 {
-    layer_ = layer;
-    widget_ = nullptr;
-    grid_->GetGrid()->Clear();
     if (layer == nullptr) {
-        header_->clear();
+        clear();
         return;
     }
-    header_->set(icons::layers(), layerName(*layer),
-                 wxString::Format("A661_LAYER   ID %u   application %u   %lld x %lld", static_cast<unsigned>(layer->id),
-                                  static_cast<unsigned>(layer->appliId), static_cast<long long>(layer->width),
-                                  static_cast<long long>(layer->height)));
-    populateLayerGrid(grid_->GetGrid(), *layer);
+    if (insideEdit_) {
+        pending_ = Show::Layer;
+        pendingLayer_ = layer;
+        return;
+    }
+    if (layer_ == layer && widget_ == nullptr) {
+        refreshValues();
+        return;
+    }
+    commitPendingEdit();
+    layer_ = layer;
+    widget_ = nullptr;
+    widgetLayer_ = nullptr;
+    updateHeader();
+    populateLayerGrid(grid_->GetGrid(), *layer, editable_, false);
 }
 
 void PropertyPanel::refreshValues()
 {
-    if (widget_ != nullptr) showWidget(widget_);
-    else if (layer_ != nullptr) showLayer(layer_);
+    if (insideEdit_) return; // the edited row already holds the typed value; the windows follow after the event
+    commitPendingEdit();
+    updateHeader();
+    if (widget_ != nullptr) populatePropertyGrid(grid_->GetGrid(), *widget_, usedCatalog(), editable_, true);
+    else if (layer_ != nullptr) populateLayerGrid(grid_->GetGrid(), *layer_, editable_, true);
 }
 
-void PropertyPanel::onPropertyChanging(wxPropertyGridEvent& event)
+void PropertyPanel::updateHeader()
 {
-    if (!editable_ || widget_ == nullptr) return;
-    const std::string name = event.GetPropertyName().ToStdString();
-    if (name == "Name" || name == "ID" || name == "Type") return;
-    const WidgetCatalog& catalog = catalog_ != nullptr ? *catalog_ : WidgetCatalog::forSupplement(6);
-    const catalog::ParamDef* def = catalog.findParam(widget_->type, name);
-    if (def == nullptr) return; // free-form property
-    const std::string text = propertyText(event.GetProperty());
-    if (holds_alternative<std::monostate>(parseValue(*def, text, nullptr)) && !text.empty()) {
-        // colours and fonts may be names of the graphics configuration: the editor decides
-        const Prop* current = widget_->find(name);
-        if (current == nullptr || parseValue(*def, text, nullptr).index() == 0) {
-            if (def->api == catalog::ApiType::Color || def->api == catalog::ApiType::Font ||
-                def->api == catalog::ApiType::Picture || def->api == catalog::ApiType::Symbol) {
-                return;
-            }
-        }
-        event.Veto();
-        wxLogWarning("'%s' is not a valid %s for %s", text, displayType(*def), name);
+    if (widget_ != nullptr) {
+        std::string subtitle = std::string(widget_->type) + "   ID " + std::to_string(widget_->id);
+        if (widgetLayer_ != nullptr) subtitle += "   layer " + widgetLayer_->name;
+        header_->set(widgetIcon(widget_->type), widgetName(*widget_), wxString::FromUTF8(subtitle));
+    } else if (layer_ != nullptr) {
+        header_->set(icons::layers(), layerName(*layer_),
+                     wxString::Format("A661_LAYER   ID %u   application %u   %lld x %lld", static_cast<unsigned>(layer_->id),
+                                      static_cast<unsigned>(layer_->appliId), static_cast<long long>(layer_->width),
+                                      static_cast<long long>(layer_->height)));
     }
+}
+
+void PropertyPanel::commitTypedValue()
+{
+    commitPendingEdit();
+}
+
+bool PropertyPanel::commitPendingEdit()
+{
+    wxPropertyGrid* grid = grid_->GetGrid();
+    if (insideEdit_ || grid->GetSelection() == nullptr || grid->GetEditorControl() == nullptr || !grid->IsEditorsValueModified()) {
+        return true;
+    }
+    insideEdit_ = true;
+    const bool committed = grid->CommitChangesFromEditor();
+    insideEdit_ = false;
+    applyPending();
+    return committed;
+}
+
+void PropertyPanel::applyPending()
+{
+    if (pending_ == Show::None) return;
+    const Show show = pending_;
+    pending_ = Show::None;
+    const Widget* widget = pendingWidget_;
+    const Layer* layer = pendingLayer_;
+    pendingWidget_ = nullptr;
+    pendingLayer_ = nullptr;
+    switch (show) {
+    case Show::Widget: showWidget(widget, layer); break;
+    case Show::Layer: showLayer(layer); break;
+    case Show::Empty: clear(); break;
+    case Show::None: break;
+    }
+}
+
+void PropertyPanel::restoreRow(const std::string& name)
+{
+    wxPropertyGrid* grid = grid_->GetGrid();
+    wxPGProperty* prop = grid->GetPropertyByName(wxString::FromUTF8(name));
+    if (prop == nullptr) return;
+    if (widget_ != nullptr) {
+        const catalog::ParamDef* def = name == "Name" ? nullptr : usedCatalog().findParam(widget_->type, name);
+        const Prop* current = widget_->find(name);
+        const std::string raw = name == "Name" ? widget_->name : current != nullptr ? current->raw : std::string();
+        if (def != nullptr && def->type == catalog::WireType::Bool) grid->SetPropertyValue(prop, parseBool(raw).value_or(false));
+        else grid->SetPropertyValue(prop, wxString::FromUTF8(raw));
+    } else if (layer_ != nullptr) {
+        grid->SetPropertyValue(prop, wxString::FromUTF8(layerRowText(*layer_, name)));
+    }
+    // the row stays marked until the next change shows the values again
+    grid->SetPropertyTextColour(prop, theme::error());
+    // the open editor shows the value of the row again
+    if (prop == grid->GetSelection() && grid->GetEditorControl() != nullptr) grid->RefreshEditor();
 }
 
 void PropertyPanel::onPropertyChange(wxPropertyGridEvent& event)
 {
-    if (!editable_ || widget_ == nullptr || !onChange) return;
+    if (!editable_ || inCallback_) return;
     const std::string name = event.GetPropertyName().ToStdString();
-    if (name == "Type" || name == "ID") return;
-    onChange(widget_, name, propertyText(event.GetProperty()));
+    if (name == "Type" || name == "ID") return; // read-only rows
+    const std::string text = propertyText(event.GetProperty());
+    // from here until the event is over the grid is not rebuilt nor refilled:
+    // it is in the middle of handling its own event
+    const bool nested = insideEdit_;
+    insideEdit_ = true;
+    inCallback_ = true;
+    std::string error;
+    bool applied = true;
+    if (widget_ != nullptr) applied = !onChange || onChange(widget_, name, text, error);
+    else if (layer_ != nullptr) applied = !onLayerChange || onLayerChange(layer_, name, text, error);
+    inCallback_ = false;
+    if (!applied) {
+        // the row shows the value of the model again and stays marked; the
+        // reason goes to the window (status bar, Output pane)
+        restoreRow(name);
+        if (onRefused) onRefused(error);
+    }
+    if (!nested) {
+        insideEdit_ = false;
+        applyPending();
+    }
+    if (onEditSettled) onEditSettled(); // the windows follow once the event of the grid is over
 }
 
 wxPGProperty* makeProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name)
@@ -986,10 +1166,41 @@ wxPGProperty* makeProperty(const catalog::ParamDef& def, const std::string& raw,
     }
 }
 
+wxPGProperty* makeEditProperty(const catalog::ParamDef& def, const std::string& raw, const wxString& name)
+{
+    if (def.type != catalog::WireType::Bool && def.enumeratorCount > 0) {
+        // the drop-down list of the standard; a value outside the list stays visible as its text
+        wxPGChoices choices;
+        for (std::size_t i = 0; i < def.enumeratorCount; ++i) choices.Add(wxString::FromUTF8(def.enumerators[i].name));
+        return new wxEditEnumProperty(name, name, choices, wxString::FromUTF8(raw));
+    }
+    if (def.type == catalog::WireType::Bool) return makeProperty(def, raw, name); // the check box
+    switch (def.type) {
+    case catalog::WireType::StringArray:
+    case catalog::WireType::BoolArray:
+    case catalog::WireType::UShortArray:
+    case catalog::WireType::LongArray:
+    case catalog::WireType::LongLongArray:
+    case catalog::WireType::FloatArray:
+    case catalog::WireType::Buffer:
+    case catalog::WireType::BufferStruct:
+    case catalog::WireType::Struct:
+        return new wxLongStringProperty(name, name, wxString::FromUTF8(raw)); // several lines, a dialog edits them
+    default:
+        // text, numbers included: the command layer checks it and explains a refusal,
+        // so nothing typed is dropped without a word
+        return new wxStringProperty(name, name, wxString::FromUTF8(raw));
+    }
+}
+
 std::string propertyText(const wxPGProperty* prop)
 {
     if (prop == nullptr) return {};
-    const wxVariant value = prop->GetValue();
+    return propertyText(prop, prop->GetValue());
+}
+
+std::string propertyText(const wxPGProperty* prop, const wxVariant& value)
+{
     if (value.IsType("string")) return value.GetString().ToStdString();
     if (value.IsType("bool")) return value.GetBool() ? "A661_TRUE" : "A661_FALSE";
     if (value.IsType("double")) {
@@ -1001,7 +1212,7 @@ std::string propertyText(const wxPGProperty* prop)
         return text;
     }
     if (value.IsType("long")) {
-        if (prop->GetChoices().GetCount() > 0) {
+        if (prop != nullptr && prop->GetChoices().GetCount() > 0) {
             const int index = static_cast<int>(value.GetLong());
             if (index >= 0 && index < static_cast<int>(prop->GetChoices().GetCount())) {
                 return prop->GetChoices().GetLabel(index).ToStdString();
@@ -1012,84 +1223,142 @@ std::string propertyText(const wxPGProperty* prop)
     return value.MakeString().ToStdString();
 }
 
-void populatePropertyGrid(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog, bool editable)
+namespace {
+
+/// Puts the text of the Definition File into a row of the editor (the form the row shows).
+void setRowText(wxPropertyGrid* grid, wxPGProperty* prop, const catalog::ParamDef* def, const std::string& raw)
+{
+    if (def != nullptr && def->type == catalog::WireType::Bool) {
+        grid->SetPropertyValue(prop, parseBool(raw).value_or(false));
+        return;
+    }
+    grid->SetPropertyValue(prop, wxString::FromUTF8(raw));
+}
+
+/// The category a row goes into ("Identification", "Layout", "Appearance", "Parameters", "Other properties"):
+/// found among the rows, else added at the end.
+wxPGProperty* rowGroup(wxPropertyGrid* grid, const char* title, const char* name)
+{
+    if (wxPGProperty* existing = grid->GetPropertyByName(name); existing != nullptr) return existing;
+    return grid->Append(new wxPropertyCategory(title, name));
+}
+
+/// Rows of the properties that are not in the catalogue any more (a script removed them): gone.
+void dropVanishedExtraRows(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog)
+{
+    wxPGProperty* extra = grid->GetPropertyByName("extra");
+    if (extra == nullptr) return;
+    std::vector<wxPGProperty*> gone;
+    for (unsigned int i = extra->GetChildCount(); i-- > 0;) {
+        wxPGProperty* child = extra->Item(i);
+        const std::string name = child->GetName().ToStdString();
+        if (widget.find(name) == nullptr && catalog.findParam(widget.type, name) == nullptr) gone.push_back(child);
+    }
+    for (wxPGProperty* child : gone) grid->DeleteProperty(child);
+}
+
+} // namespace
+
+void populatePropertyGrid(wxPropertyGrid* grid, const Widget& widget, const WidgetCatalog& catalog, bool editable, bool update)
 {
     grid->Freeze();
-    grid->Clear();
-    auto* identification = grid->Append(new wxPropertyCategory("Identification", "identification"));
-    wxPGProperty* type = grid->AppendIn(identification, new wxStringProperty("Type", "Type", wxString::FromUTF8(widget.type)));
-    type->SetHelpString("Type of the widget (ARINC 661 name)");
-    grid->SetPropertyReadOnly(type);
-    wxPGProperty* id = grid->AppendIn(identification, new wxIntProperty("ID", "ID", static_cast<long>(widget.id)));
-    id->SetHelpString("Widget identifier, unique inside the layer");
-    grid->SetPropertyReadOnly(id);
-    wxPGProperty* name = grid->AppendIn(identification, new wxStringProperty("Name", "Name", wxString::FromUTF8(widget.name)));
-    name->SetHelpString("Name of the widget in the Definition File");
-    grid->SetPropertyReadOnly(name, !editable);
-    wxPGProperty* layout = nullptr;
-    wxPGProperty* appearance = nullptr;
-    wxPGProperty* parameters = nullptr;
+    if (!update) grid->Clear();
+    if (update) {
+        grid->SetPropertyValue("Type", wxString::FromUTF8(widget.type));
+        grid->SetPropertyValue("Name", wxString::FromUTF8(widget.name));
+    } else {
+        wxPGProperty* identification = grid->Append(new wxPropertyCategory("Identification", "identification"));
+        wxPGProperty* type = grid->AppendIn(identification, new wxStringProperty("Type", "Type", wxString::FromUTF8(widget.type)));
+        type->SetHelpString("Type of the widget (ARINC 661 name)");
+        grid->SetPropertyReadOnly(type);
+        wxPGProperty* id = grid->AppendIn(identification, new wxIntProperty("ID", "ID", static_cast<long>(widget.id)));
+        id->SetHelpString("Widget identifier, unique inside the layer");
+        grid->SetPropertyReadOnly(id);
+        wxPGProperty* name = grid->AppendIn(identification, new wxStringProperty("Name", "Name", wxString::FromUTF8(widget.name)));
+        name->SetHelpString("Name of the widget in the Definition File");
+        // The groups in the order of the editor: the rows of the layout (PosX, PosY,
+        // SizeX, SizeY) come right after the name, before the look and the other
+        // parameters. A group that gets no row of this widget is removed below.
+        grid->Append(new wxPropertyCategory("Layout", "layout"));
+        grid->Append(new wxPropertyCategory("Appearance", "appearance"));
+        grid->Append(new wxPropertyCategory("Parameters", "parameters"));
+    }
     for (const catalog::ParamDef* def : catalog.params(widget.type)) {
         const Prop* current = widget.find(def->name);
         if (current == nullptr && !editable) continue; // not set in the file
         const std::string raw = current != nullptr ? current->raw : std::string();
-        wxPGProperty* prop = makeProperty(*def, raw, wxString::FromUTF8(def->name));
-        prop->SetHelpString(helpOf(*def));
-        wxPGProperty* group = nullptr;
-        switch (groupOf(*def)) {
-        case Group::Layout:
-            if (layout == nullptr) layout = grid->Append(new wxPropertyCategory("Layout", "layout"));
-            group = layout;
-            break;
-        case Group::Appearance:
-            if (appearance == nullptr) appearance = grid->Append(new wxPropertyCategory("Appearance", "appearance"));
-            group = appearance;
-            break;
-        default:
-            if (parameters == nullptr) parameters = grid->Append(new wxPropertyCategory("Parameters", "parameters"));
-            group = parameters;
-            break;
+        const wxString name = wxString::FromUTF8(def->name);
+        wxPGProperty* prop = update ? grid->GetPropertyByName(name) : nullptr;
+        if (prop == nullptr) {
+            prop = makeEditProperty(*def, raw, name);
+            prop->SetHelpString(helpOf(*def));
+            switch (groupOf(*def)) {
+            case Group::Layout: grid->AppendIn(rowGroup(grid, "Layout", "layout"), prop); break;
+            case Group::Appearance: grid->AppendIn(rowGroup(grid, "Appearance", "appearance"), prop); break;
+            default: grid->AppendIn(rowGroup(grid, "Parameters", "parameters"), prop); break;
+            }
+        } else {
+            setRowText(grid, prop, def, raw);
         }
-        grid->AppendIn(group, prop);
         grid->SetPropertyReadOnly(prop, !editable);
         // a parameter not set in the file is shown in a muted colour until it gets a value
-        if (current == nullptr) grid->SetPropertyTextColour(prop, theme::muted());
+        grid->SetPropertyTextColour(prop, current == nullptr ? theme::muted() : theme::text());
     }
     // properties of the file that are not in the catalogue
-    wxPGProperty* extra = nullptr;
+    if (update) dropVanishedExtraRows(grid, widget, catalog);
     for (const Prop& p : widget.props) {
-        if (catalog.findParam(widget.type, p.name) != nullptr || p.name == "Name" || p.name == "ID") continue;
-        if (extra == nullptr) extra = grid->Append(new wxPropertyCategory("Other properties", "extra"));
-        wxPGProperty* prop = grid->AppendIn(extra, new wxStringProperty(wxString::FromUTF8(p.name), wxString::FromUTF8(p.name),
-                                                                       wxString::FromUTF8(p.raw)));
-        if (!editable) grid->SetPropertyReadOnly(prop);
+        if (p.name == "Name" || p.name == "ID" || catalog.findParam(widget.type, p.name) != nullptr) continue;
+        const wxString name = wxString::FromUTF8(p.name);
+        wxPGProperty* prop = update ? grid->GetPropertyByName(name) : nullptr;
+        if (prop == nullptr) {
+            prop = grid->AppendIn(rowGroup(grid, "Other properties", "extra"),
+                                  new wxStringProperty(name, name, wxString::FromUTF8(p.raw)));
+        } else {
+            grid->SetPropertyValue(prop, wxString::FromUTF8(p.raw));
+        }
+        grid->SetPropertyReadOnly(prop, !editable);
     }
-    grid->ExpandAll(true);
+    if (!update) {
+        for (const char* group : {"layout", "appearance", "parameters"}) {
+            if (wxPGProperty* empty = grid->GetPropertyByName(group); empty != nullptr && empty->GetChildCount() == 0) grid->DeleteProperty(empty);
+        }
+        grid->ExpandAll(true);
+    }
     grid->Thaw();
+    // an editor left open on a row now shows the value of that row
+    if (update && grid->GetEditorControl() != nullptr) grid->RefreshEditor();
 }
 
-void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer)
+void populateLayerGrid(wxPropertyGrid* grid, const Layer& layer, bool editable, bool update)
 {
+    struct Row {
+        const char* name;
+        const char* help;
+    };
+    static constexpr Row kRows[] = {
+        {"Name", "Name of the layer in the Definition File"},
+        {"ID", "Layer identifier (A661_LAYER_ID), unique for the application"},
+        {"AppliID", "Application the layer belongs to (A661_APPLI_ID)"},
+        {"Width", "A661_SIZE_X   width of the layer (1/100 mm)"},
+        {"Height", "A661_SIZE_Y   height of the layer (1/100 mm)"},
+        {"ContextNumber", "A661_CONTEXT_NUMBER   context of the layer at start-up"},
+    };
     grid->Freeze();
-    grid->Clear();
-    wxPGProperty* name = grid->Append(new wxStringProperty("Name", "Name", wxString::FromUTF8(layer.name)));
-    grid->SetPropertyReadOnly(name);
-    wxPGProperty* id = grid->Append(new wxIntProperty("ID", "ID", static_cast<long>(layer.id)));
-    id->SetHelpString("Layer identifier (A661_LAYER_ID), unique for the application");
-    grid->SetPropertyReadOnly(id);
-    wxPGProperty* appli = grid->Append(new wxIntProperty("AppliID", "AppliID", static_cast<long>(layer.appliId)));
-    appli->SetHelpString("Application the layer belongs to (A661_APPLI_ID)");
-    grid->SetPropertyReadOnly(appli);
-    wxPGProperty* width = grid->Append(new wxIntProperty("Width", "Width", static_cast<long>(layer.width)));
-    width->SetHelpString("A661_SIZE_X   width of the layer (1/100 mm)");
-    grid->SetPropertyReadOnly(width);
-    wxPGProperty* height = grid->Append(new wxIntProperty("Height", "Height", static_cast<long>(layer.height)));
-    height->SetHelpString("A661_SIZE_Y   height of the layer (1/100 mm)");
-    grid->SetPropertyReadOnly(height);
-    wxPGProperty* context = grid->Append(new wxIntProperty("ContextNumber", "ContextNumber", static_cast<long>(layer.context)));
-    context->SetHelpString("A661_CONTEXT_NUMBER   context of the layer at start-up");
-    grid->SetPropertyReadOnly(context);
+    if (!update) grid->Clear();
+    for (const Row& row : kRows) {
+        const wxString name = wxString::FromUTF8(row.name);
+        // text rows, numbers included: the command layer checks them (the identifier is fixed)
+        wxPGProperty* prop = update ? grid->GetPropertyByName(name) : nullptr;
+        if (prop == nullptr) {
+            prop = grid->Append(new wxStringProperty(name, name, wxString::FromUTF8(layerRowText(layer, row.name))));
+            prop->SetHelpString(row.help);
+        } else {
+            grid->SetPropertyValue(prop, wxString::FromUTF8(layerRowText(layer, row.name)));
+        }
+        grid->SetPropertyReadOnly(prop, !editable || std::string_view(row.name) == "ID");
+    }
     grid->Thaw();
+    if (update && grid->GetEditorControl() != nullptr) grid->RefreshEditor();
 }
 
 // ---------------------------------------------------------------------------
@@ -1311,7 +1580,8 @@ ElementPanel::ElementPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
     add_->Disable();
 
     messages_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { onMessageSelected(); });
-    content_->GetGrid()->Bind(wxEVT_PG_CHANGED, [this](wxPropertyGridEvent& e) { onMessageEdited(e); });
+    // the events of the grid go to the manager (see PropertyPanel)
+    content_->Bind(wxEVT_PG_CHANGED, [this](wxPropertyGridEvent& e) { onMessageEdited(e); });
     add_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { onAddPressed(); });
     filter_->Bind(wxEVT_TEXT, &ElementPanel::onFilter, this);
     filter_->Bind(wxEVT_SEARCHCTRL_CANCEL_BTN, [this](wxCommandEvent&) { filter_->SetValue(wxEmptyString); });

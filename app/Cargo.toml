@@ -5,8 +5,9 @@
 # screenshot checks, so this crate does two things:
 #   * build.rs runs the CMake build (gcc-15 when CXX661_GCC_ROOT is set or the
 #     toolchain is found in ~/toolchains),
-#   * the binary starts the real program (cxx661-server) and passes every
-#     argument through, including --screenshot.
+#   * the binary starts the real program (cxx661-editor, which opens the sample
+#     Definition File when the caller names none; CXX661_PROGRAM picks another
+#     program) and passes every argument through, including --screenshot.
 [package]
 name = "cxx661"
 version = "0.1.0"
