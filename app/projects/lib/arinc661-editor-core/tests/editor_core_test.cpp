@@ -292,6 +292,90 @@ TEST_F(EditorCoreTest, WidgetOperations)
     EXPECT_EQ(session->widget(1, id), nullptr);
 }
 
+TEST_F(EditorCoreTest, WidgetAabbFollowsTheTree)
+{
+    ok("df.new");
+    // a panel at (1000, 2000), a button inside it at (500, 500) relative to the panel
+    CommandResult r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PANEL"},
+                                               {"params", object({{"PosX", 1000}, {"PosY", 2000}, {"SizeX", 4000}, {"SizeY", 3000}})}}));
+    const WidgetId panel = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}, {"parent", panel},
+                                 {"params", object({{"PosX", 500}, {"PosY", 500}, {"SizeX", 2000}, {"SizeY", 1000}})}}));
+    const WidgetId button = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+
+    r = ok("widget.aabb", object({{"layer", 1}, {"widget", button}}));
+    EXPECT_EQ(at(r.value, "x"), 1500);
+    EXPECT_EQ(at(r.value, "y"), 2500);
+    EXPECT_EQ(at(r.value, "width"), 2000);
+    EXPECT_EQ(at(r.value, "height"), 1000);
+    EXPECT_EQ(at(r.value, "children"), 0);
+    EXPECT_EQ(at(r.value, "empty"), false);
+
+    // the panel is 4000 × 3000 and the button lies inside: the box does not grow
+    r = ok("widget.aabb", object({{"layer", 1}, {"widget", panel}}));
+    EXPECT_EQ(at(at(r.value, "own"), "width"), 4000);
+    EXPECT_EQ(at(r.value, "width"), 4000);
+    EXPECT_EQ(at(r.value, "children"), 1);
+
+    // a child outside the frame of its parent grows the box
+    ok("widget.move", object({{"layer", 1}, {"widget", button}, {"x", 5000}, {"y", 500}}));
+    r = ok("widget.aabb", object({{"layer", 1}, {"widget", panel}}));
+    EXPECT_EQ(at(r.value, "x"), 1000);
+    EXPECT_EQ(at(r.value, "width"), 7000);
+    EXPECT_EQ(at(r.value, "inside_layer"), true);
+
+    // a connector has no frame and no children: it takes no place
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_CONNECTOR"}}));
+    const WidgetId connector = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    r = ok("widget.aabb", object({{"layer", 1}, {"widget", connector}}));
+    EXPECT_EQ(at(r.value, "empty"), true);
+}
+
+TEST_F(EditorCoreTest, PointProbeNamesTheDeepestWidgetFirst)
+{
+    ok("df.new");
+    const WidgetId background = session->layer(1)->widgets.front().id; // the panel of the new layer covers it all
+    CommandResult r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PANEL"},
+                                               {"params", object({{"PosX", 1000}, {"PosY", 1000}, {"SizeX", 4000}, {"SizeY", 3000}})}}));
+    const WidgetId panel = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_PUSH_BUTTON"}, {"parent", panel},
+                                 {"params", object({{"PosX", 500}, {"PosY", 500}, {"SizeX", 2000}, {"SizeY", 1000}})}}));
+    const WidgetId button = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+
+    // (2000, 2000) is inside the button (depth 1), the panel of the layer and the panel (both depth 0,
+    // in the order of the tree): the deepest comes first
+    r = ok("widgets.at_point", object({{"layer", 1}, {"x", 2000}, {"y", 2000}}));
+    const Value& hits = at(r.value, "widgets");
+    ASSERT_EQ(hits.size(), 3u);
+    EXPECT_EQ(at(hits[0], "id"), button);
+    EXPECT_EQ(at(hits[0], "depth"), 1);
+    EXPECT_EQ(at(hits[1], "id"), background);
+    EXPECT_EQ(at(hits[2], "id"), panel);
+    EXPECT_EQ(r.warnings.size(), 0u);
+
+    // a line is bounded by its points
+    r = ok("widget.add", object({{"layer", 1}, {"type", "A661_GP_LINE"},
+                                 {"params", object({{"PosXStart", 7000}, {"PosYStart", 7000}, {"PosXEnd", 8000}, {"PosYEnd", 7500}})}}));
+    const WidgetId line = static_cast<WidgetId>(at(r.value, "id").get<std::int64_t>());
+    r = ok("widget.aabb", object({{"layer", 1}, {"widget", line}}));
+    EXPECT_EQ(at(r.value, "x"), 7000);
+    EXPECT_EQ(at(r.value, "x2"), 8000);
+    EXPECT_EQ(at(r.value, "y2"), 7500);
+    r = ok("widgets.at_point", object({{"layer", 1}, {"x", 8000}, {"y", 7000}}));
+    ASSERT_EQ(at(r.value, "widgets").size(), 2u); // the line and the panel of the layer
+    EXPECT_EQ(at(at(r.value, "widgets")[1], "id"), line);
+
+    // a point outside every box is free: the answer names the nearest widget and warns about the layer
+    r = ok("widgets.at_point", object({{"layer", 1}, {"x", 12000}, {"y", 12000}}));
+    EXPECT_TRUE(at(r.value, "widgets").empty());
+    EXPECT_EQ(at(at(r.value, "nearest"), "id"), background);
+    EXPECT_EQ(at(at(r.value, "nearest"), "distance"), 2828);
+    EXPECT_EQ(r.warnings.size(), 1u);
+
+    fail("widgets.at_point", object({{"layer", 1}, {"x", 1000}}), "BAD_PARAM");
+    fail("widget.aabb", object({{"layer", 1}, {"widget", 999}}), "NOT_FOUND");
+}
+
 TEST_F(EditorCoreTest, ACommandNamesItsDocument)
 {
     // An edit of the property grid names the document of the widget: it holds

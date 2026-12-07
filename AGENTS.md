@@ -64,6 +64,10 @@ out/default/bin/cxx661-server                                 # config/arincWind
 cargo build && target/...                                   # мостик Craft Anything (запускает cxx661-server)
 ```
 
+После сборки CMake копирует `config/`, `sampleFiles/` и `tools/` в `out/<preset>/bin/assets/`.
+Программы берут ресурсы оттуда; относительные пути команд тоже идут от `assets/`.
+Если изменились только данные, обновите копию: `cmake --build --preset default --target cxx661-assets`.
+
 Самопроверки без экрана (пишут в Output и stdout):
 
 ```sh

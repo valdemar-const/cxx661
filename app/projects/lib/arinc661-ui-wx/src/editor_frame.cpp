@@ -143,20 +143,31 @@ std::filesystem::path programDirectory()
     return wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath().ToStdString();
 }
 
-/// The root of the toolkit (sampleFiles/, tools/, config/): the nearest
-/// directory above the program that holds them (build tree: out/<preset>/bin),
-/// else the program's directory.
-std::filesystem::path appRoot()
+/// The root of the source tree of the toolkit (sampleFiles/, tools/): the
+/// nearest directory above the program that holds them, else an empty path.
+std::filesystem::path sourceRoot()
 {
-    std::filesystem::path directory = programDirectory();
     std::error_code ec;
+    std::filesystem::path directory = programDirectory();
     for (int level = 0; level < 4; ++level) {
         if (std::filesystem::exists(directory / "sampleFiles", ec) || std::filesystem::exists(directory / "tools", ec)) return directory;
         const std::filesystem::path up = directory.parent_path();
         if (up == directory) break;
         directory = up;
     }
-    return programDirectory();
+    return {};
+}
+
+/// The root of the toolkit for the program (sampleFiles/, tools/, config/):
+/// the "assets" subdirectory next to it (the build copies them there), else
+/// the source tree above (a build without assets), else the program's directory.
+std::filesystem::path appRoot()
+{
+    std::error_code ec;
+    const std::filesystem::path assets = programDirectory() / "assets";
+    if (std::filesystem::exists(assets / "sampleFiles", ec)) return assets;
+    const std::filesystem::path source = sourceRoot();
+    return source.empty() ? programDirectory() : source;
 }
 
 /// Asks whether to save a modified document: wxYES, wxNO or wxCANCEL.
@@ -608,8 +619,15 @@ void EditorFrame::followDeferredChange()
 
 void EditorFrame::applySettings()
 {
-    // the script sandbox
-    session_->setAllowedDirectories(settings_.scriptDirectories());
+    // the script sandbox: the directories of the settings; without any, the
+    // assets of the program and the source tree above it (the root of the toolkit)
+    std::vector<std::filesystem::path> directories = settings_.scriptDirectories();
+    const std::filesystem::path source = sourceRoot();
+    if (directories.empty() && !source.empty() && source != appRoot()) {
+        directories.push_back(appRoot());
+        directories.push_back(source);
+    }
+    session_->setAllowedDirectories(directories);
     if (!script_) {
         script::Limits limits;
         limits.instructionLimit = settings_.script.instructionLimit;

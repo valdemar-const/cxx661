@@ -1,8 +1,11 @@
 // Shared pieces of the builtin commands (internal to the library).
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -607,6 +610,240 @@ inline json widgetTree(const Layer& layer, const Widget& widget)
     for (const Widget& child : widget.children) children.push_back(widgetTree(layer, child));
     out["children"] = children;
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// bounds (AABB) of the widgets
+// ---------------------------------------------------------------------------
+
+/// Axis-aligned box in layer units (1/100 mm): the left top corner and the size.
+/// `empty`: the widget takes no place (no frame, no points, no children).
+struct Bounds {
+    std::int64_t x{0};
+    std::int64_t y{0};
+    std::int64_t w{0};
+    std::int64_t h{0};
+    bool empty{true};
+
+    [[nodiscard]] std::int64_t right() const { return x + w; }
+    [[nodiscard]] std::int64_t bottom() const { return y + h; }
+
+    /// Grows to hold a point.
+    void addPoint(std::int64_t px, std::int64_t py)
+    {
+        if (empty) {
+            x = px;
+            y = py;
+            w = 0;
+            h = 0;
+            empty = false;
+            return;
+        }
+        const std::int64_t x2 = std::max(right(), px);
+        const std::int64_t y2 = std::max(bottom(), py);
+        x = std::min(x, px);
+        y = std::min(y, py);
+        w = x2 - x;
+        h = y2 - y;
+    }
+
+    /// Grows to hold the box (px, py, pw, ph).
+    void unite(std::int64_t px, std::int64_t py, std::int64_t pw, std::int64_t ph)
+    {
+        addPoint(px, py);
+        addPoint(px + pw, py + ph);
+    }
+
+    [[nodiscard]] bool contains(std::int64_t px, std::int64_t py) const
+    {
+        return !empty && px >= x && px <= right() && py >= y && py <= bottom();
+    }
+
+    /// Distance from a point to the box (0 inside).
+    [[nodiscard]] double distance(std::int64_t px, std::int64_t py) const
+    {
+        const auto dx = std::max<std::int64_t>({x - px, px - right(), 0});
+        const auto dy = std::max<std::int64_t>({y - py, py - bottom(), 0});
+        return std::sqrt(static_cast<double>(dx) * dx + static_cast<double>(dy) * dy);
+    }
+};
+
+/// Offset of a widget in the coordinates of its parent: PosX/PosY, else X/Y
+/// (the items of a map), else the origin of the parent.
+inline void widgetOffset(const Widget& w, std::int64_t& x, std::int64_t& y)
+{
+    x = w.find("PosX") != nullptr ? w.posX() : w.integer("X", 0);
+    y = w.find("PosY") != nullptr ? w.posY() : w.integer("Y", 0);
+}
+
+/// Depth of a widget in the tree: 0 for the widgets of the layer.
+inline std::int64_t depthOf(const Widget& w)
+{
+    std::int64_t depth = 0;
+    for (const Widget* p = w.parent; p != nullptr; p = p->parent) ++depth;
+    return depth;
+}
+
+inline std::size_t descendantCount(const Widget& w)
+{
+    std::size_t count = w.children.size();
+    for (const Widget& child : w.children) count += descendantCount(child);
+    return count;
+}
+
+/// The box the widget itself draws in, in the coordinates of its parent. A
+/// graphic primitive is bounded by its points; a widget with a frame takes
+/// its SizeX/SizeY or the size the renderer gives its type. Empty for a
+/// widget that draws nothing by itself (a connector, a data scaling, a bare
+/// container).
+inline Bounds ownBounds(const WidgetCatalog& catalog, const Widget& w)
+{
+    Bounds b;
+    if (w.type.starts_with("A661_GP_")) {
+        const auto point = [&](const char* xName, std::int64_t xFallback, const char* yName, std::int64_t yFallback) {
+            b.addPoint(w.integer(xName, xFallback), w.integer(yName, yFallback));
+        };
+        if (w.type == "A661_GP_LINE") {
+            point("PosXStart", 0, "PosYStart", 0);
+            point("PosXEnd", 0, "PosYEnd", 0);
+        } else if (w.type == "A661_GP_LINE_POLAR") {
+            // the line leaves its start at RotationAngle (counter-clockwise on the screen)
+            const double radians = w.real("RotationAngle", 0.0) * std::numbers::pi / 180.0;
+            const double length = static_cast<double>(w.integer("LineLength", 1000));
+            const double x1 = static_cast<double>(w.integer("PosXStart", 0));
+            const double y1 = static_cast<double>(w.integer("PosYStart", 0));
+            const double x2 = x1 + length * std::cos(radians);
+            const double y2 = y1 - length * std::sin(radians);
+            b.addPoint(static_cast<std::int64_t>(std::floor(std::min(x1, x2))), static_cast<std::int64_t>(std::floor(std::min(y1, y2))));
+            b.addPoint(static_cast<std::int64_t>(std::ceil(std::max(x1, x2))), static_cast<std::int64_t>(std::ceil(std::max(y1, y2))));
+        } else if (w.type == "A661_GP_TRIANGLE") {
+            point("PosX", 0, "PosY", 0);
+            point("PosX2", w.posX(), "PosY2", w.posY());
+            point("PosX3", w.posX(), "PosY3", w.posY());
+        } else if (w.type == "A661_GP_ARC_CIRCLE") {
+            const std::int64_t radius = std::max(w.integer("Radius", 1000), std::int64_t{0});
+            b.unite(w.posX() - radius, w.posY() - radius, 2 * radius, 2 * radius);
+        } else if (w.type == "A661_GP_CROWN") {
+            const std::int64_t outer = std::max(w.integer("OuterRadius", 1000), std::int64_t{0});
+            b.unite(w.posX() - outer, w.posY() - outer, 2 * outer, 2 * outer);
+        } else if (w.type == "A661_GP_ARC_ELLIPSE" || w.type == "A661_GP_RECTANGLE") {
+            b.unite(w.posX(), w.posY(), w.integer("SizeX", 1000), w.integer("SizeY", 1000));
+        } else if (w.type == "A661_GP_POLYLINE") {
+            if (const Prop* v = w.find("Vertices")) {
+                if (const auto* ints = get_if<std::vector<std::int64_t>>(&v->value)) {
+                    for (std::size_t i = 0; i + 1 < ints->size(); i += 2) b.addPoint((*ints)[i], (*ints)[i + 1]);
+                } else if (const auto* doubles = get_if<std::vector<double>>(&v->value)) {
+                    for (std::size_t i = 0; i + 1 < doubles->size(); i += 2) {
+                        b.addPoint(static_cast<std::int64_t>((*doubles)[i]), static_cast<std::int64_t>((*doubles)[i + 1]));
+                    }
+                }
+            }
+        }
+        return b;
+    }
+    // a frame when the type has one, even when the instance keeps the default position
+    if (catalog.findParam(w.type, "PosX") == nullptr && catalog.findParam(w.type, "X") == nullptr) return b;
+    std::int64_t ox = 0;
+    std::int64_t oy = 0;
+    widgetOffset(w, ox, oy);
+    const Extent extent = effectiveExtent(w);
+    b.unite(ox, oy, extent.w, extent.h);
+    return b;
+}
+
+/// Sum of the offsets of the ancestors of the widget: where the coordinates
+/// of its parent lie in the layer.
+inline void ancestorsOffset(const Widget& w, std::int64_t& x, std::int64_t& y)
+{
+    x = 0;
+    y = 0;
+    for (const Widget* p = w.parent; p != nullptr; p = p->parent) {
+        std::int64_t ox = 0;
+        std::int64_t oy = 0;
+        widgetOffset(*p, ox, oy);
+        x += ox;
+        y += oy;
+    }
+}
+
+/// The box of the widget with all its descendants, in the coordinates of its
+/// parent.
+inline Bounds widgetBoundsInParent(const WidgetCatalog& catalog, const Widget& w)
+{
+    Bounds b = ownBounds(catalog, w);
+    for (const Widget& child : w.children) {
+        const Bounds box = widgetBoundsInParent(catalog, child);
+        if (box.empty) continue;
+        std::int64_t ox = 0;
+        std::int64_t oy = 0;
+        widgetOffset(w, ox, oy);
+        b.unite(box.x + ox, box.y + oy, box.w, box.h);
+    }
+    return b;
+}
+
+/// The box of the widget with all its descendants, in the coordinates of the
+/// layer: what the widget occupies, whatever draws it.
+inline Bounds widgetBounds(const WidgetCatalog& catalog, const Widget& w)
+{
+    Bounds b = widgetBoundsInParent(catalog, w);
+    std::int64_t ox = 0;
+    std::int64_t oy = 0;
+    ancestorsOffset(w, ox, oy);
+    b.x += ox;
+    b.y += oy;
+    return b;
+}
+
+/// The frame of the widget itself (no children) in the coordinates of the layer.
+inline Bounds ownLayerBounds(const WidgetCatalog& catalog, const Widget& w)
+{
+    Bounds b = ownBounds(catalog, w);
+    std::int64_t ox = 0;
+    std::int64_t oy = 0;
+    ancestorsOffset(w, ox, oy);
+    b.x += ox;
+    b.y += oy;
+    return b;
+}
+
+inline json boxJson(const Bounds& b)
+{
+    return object({{"x", b.x}, {"y", b.y}, {"width", b.w}, {"height", b.h}, {"x2", b.right()}, {"y2", b.bottom()}, {"empty", b.empty}});
+}
+
+/// The answer of widget.aabb.
+inline CommandResult aabbResult(const WidgetCatalog& catalog, const Layer& layer, const Widget& w)
+{
+    const Bounds box = widgetBounds(catalog, w);
+    const bool inside = box.empty || (box.x >= 0 && box.y >= 0 && box.right() <= layer.width && box.bottom() <= layer.height);
+    const std::string who = std::to_string(w.id) + " (" + w.name + ")";
+    CommandResult r = CommandResult::success(object({{"layer", layer.id},
+                                                     {"id", w.id},
+                                                     {"name", w.name},
+                                                     {"type", w.type},
+                                                     {"parent", w.parent != nullptr ? json(w.parent->id) : json(nullptr)},
+                                                     {"x", box.x},
+                                                     {"y", box.y},
+                                                     {"width", box.w},
+                                                     {"height", box.h},
+                                                     {"x2", box.right()},
+                                                     {"y2", box.bottom()},
+                                                     {"own", boxJson(ownLayerBounds(catalog, w))},
+                                                     {"empty", box.empty},
+                                                     {"inside_layer", inside},
+                                                     {"children", descendantCount(w)}}),
+                                                box.empty ? "виджет " + who + " не занимает места на слое"
+                                                          : "AABB виджета " + who + ": " + std::to_string(box.x) + ", " + std::to_string(box.y) + " — " +
+                                                                std::to_string(box.right()) + ", " + std::to_string(box.bottom()) + " (" + std::to_string(box.w) +
+                                                                " × " + std::to_string(box.h) + ")" + (inside ? "" : "; выходит за границы слоя"));
+    if (box.empty) {
+        r.next.push_back({"widgets.at_point{x=1000, y=1000}", "виджеты в точке"});
+        return r;
+    }
+    r.next.push_back({"widgets.at_point{x=" + std::to_string(box.x + box.w / 2) + ", y=" + std::to_string(box.y + box.h / 2) + "}", "щуп в центре границ"});
+    r.next.push_back({"widget.get{widget=" + std::to_string(w.id) + "}", "параметры виджета"});
+    return r;
 }
 
 /// Parameter definition as describe()/params.list return it.

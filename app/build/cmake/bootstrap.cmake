@@ -188,6 +188,41 @@ function(cxx661_add_executable name)
     endif()
     set_target_properties(${name} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    cxx661_copy_assets(${name})
+endfunction()
+
+# The assets the programs need: the configuration (DefGraphics.xml, the
+# .properties files), the sample Definition Files and the tools (the MCP shim).
+# They are copied next to the executables, into <bin>/assets, where the programs
+# look first (resolveConfigPath in app_support.cpp, appRoot in editor_frame.cpp).
+set(CXX661_ASSET_DIRS config sampleFiles tools)
+
+# cxx661_copy_assets(<target>)
+#   Copies the asset directories next to the executable after its build.
+function(cxx661_copy_assets target)
+    set(commands)
+    foreach(dir IN LISTS CXX661_ASSET_DIRS)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CXX661_SOURCE_DIR}/${dir}" "$<TARGET_FILE_DIR:${target}>/assets/${dir}")
+    endforeach()
+    add_custom_command(TARGET ${target} POST_BUILD ${commands}
+        COMMENT "cxx661: assets -> $<TARGET_FILE_DIR:${target}>/assets"
+        VERBATIM)
+endfunction()
+
+# cxx661_assets_target()
+#   The target cxx661-assets of the root project: it copies the assets into
+#   <build>/bin/assets again. The POST_BUILD commands run when their executable
+#   links, and a change of the data alone links nothing.
+function(cxx661_assets_target)
+    set(commands)
+    foreach(dir IN LISTS CXX661_ASSET_DIRS)
+        list(APPEND commands COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CXX661_SOURCE_DIR}/${dir}" "${CMAKE_BINARY_DIR}/bin/assets/${dir}")
+    endforeach()
+    add_custom_target(cxx661-assets ${commands}
+        COMMENT "cxx661: assets -> ${CMAKE_BINARY_DIR}/bin/assets"
+        VERBATIM)
 endfunction()
 
 # cxx661_system_headers(<targets...>)

@@ -34,3 +34,6 @@ add_subdirectory("${CXX661_SOURCE_DIR}/projects/lib/arinc661-ui-wx")  # wxWidget
 add_subdirectory("${CXX661_SOURCE_DIR}/projects/bin/cxx661-server")     # ARINC 661 CDS simulator
 add_subdirectory("${CXX661_SOURCE_DIR}/projects/bin/cxx661-client")     # test User Application
 add_subdirectory("${CXX661_SOURCE_DIR}/projects/bin/cxx661-editor")     # Definition File editor
+
+# `cmake --build --preset <name> --target cxx661-assets` copies the assets again
+cxx661_assets_target()

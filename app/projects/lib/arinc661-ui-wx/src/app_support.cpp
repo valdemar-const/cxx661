@@ -208,10 +208,15 @@ bool resolveConfigPath(const std::filesystem::path& given, const char* defaultNa
         config = given;
         return std::filesystem::exists(config);
     }
+    // the assets of the toolkit copied next to the program (<build>/bin/assets)
+    const std::filesystem::path exeDir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath().ToStdString();
+    if (std::filesystem::exists(exeDir / "assets" / defaultName)) {
+        config = exeDir / "assets" / defaultName;
+        return true;
+    }
     config = std::filesystem::path(defaultName);
     if (std::filesystem::exists(config)) return true;
-    // next to the executable (build tree: <build>/bin/programs, sources two levels up)
-    const std::filesystem::path exeDir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath().ToStdString();
+    // the source tree of a build without assets: <build>/bin/programs, sources two levels up
     for (const auto& candidate : {exeDir / defaultName, exeDir.parent_path() / defaultName,
                                   exeDir.parent_path().parent_path() / defaultName, exeDir / "config" / defaultName,
                                   exeDir.parent_path().parent_path() / "config" / defaultName}) {

@@ -67,7 +67,8 @@ cmake --build out/default
 ctest --test-dir out/default --output-on-failure    # модульные тесты (GoogleTest)
 ```
 
-Результат: `out/<preset>/bin/cxx661-server`, `cxx661-client`, `cxx661-editor`.
+Результат: `out/<preset>/bin/cxx661-server`, `cxx661-client`, `cxx661-editor` и рядом с ними
+`assets/` с ресурсами программ (см. «Запуск»).
 
 Windows (x64 Native Tools Command Prompt для MSVC): `cmake --preset msvc && cmake --build --preset msvc`;
 GTK там не нужен (порт wxMSW). В `CMakePresets.json` можно задать компилятор через
@@ -103,10 +104,26 @@ out/gcc-15/bin/cxx661-editor                                   # пустой р
 out/gcc-15/bin/cxx661-editor sampleFiles/ARINC_WidgetSet1.xml # открыть DF
 ```
 
-Если параметр `--config` не задан, программа берёт `config/arincWindowClient1.properties` из рабочей папки
-или рядом с исполняемым файлом (`<программа>/../../config/` в дереве сборки). Редактор
-тоже читает этот файл (графика, картинки, supplement). Свободный аргумент `.xml` он
+Если параметр `--config` не задан, программа берёт `config/arincWindowClient1.properties` из `assets/`
+рядом с исполняемым файлом. Если там файла нет, она ищет его в рабочей папке и выше по дереву сборки.
+Редактор тоже читает этот файл (графика, картинки, supplement). Свободный аргумент `.xml` он
 открывает как DF.
+
+**Ресурсы рядом с программами.** После сборки каждой программы CMake копирует в
+`out/<preset>/bin/assets/` три каталога. `config/` — таблицы графики и файлы `.properties`.
+`sampleFiles/` — образцы DF. `tools/` — `mcp-shim`. Это делает команда `POST_BUILD` в
+`cxx661_add_executable` (`build/cmake/bootstrap.cmake`). Программы ищут ресурсы в `assets/` первыми,
+поэтому запуск не зависит от рабочего каталога и от дерева исходников.
+
+Относительные пути команд редактора (`df.open{path="sampleFiles/..."}`) тоже ведут от `assets/`.
+Файл дерева исходников можно открыть по абсолютному пути: песочница доверяет этому дереву, пока
+программа лежит внутри него. В остальных случаях добавьте каталог в `[script].dirs`.
+Команда `POST_BUILD` срабатывает при компоновке программы. Если изменились только данные, обновите
+копию вручную:
+
+```sh
+cmake --build --preset default --target cxx661-assets
+```
 
 Общий параметр **`--screenshot file.png`**. Программа стартует, как обычно, и рисует ~120
 кадров. Затем она сохраняет картинку всех своих окон в PNG и завершает работу. Окна при
@@ -185,8 +202,8 @@ Lua-скрипты и агенты — MCP-шим и `curl` — использу
 У каждой команды есть имя, параметры с типами, краткое описание, пример и список ключей `data`
 ответа. Каталог виджетов задаёт допустимые значения (тип, перечислители `A661_*`, диапазон
 supplement). Разделы: `df` (new, open, save, close, list, current, validate), `layers` (list, get,
-add, set, delete), `widgets` (list, tree), `widget` (get, add, move, delete, rename), `params`
-(list, get, set), `graphics` (colors, fonts, line_styles, clippings, blinkings, frequencies),
+add, set, delete), `widgets` (list, tree, at_point), `widget` (get, aabb, add, move, delete, rename),
+`params` (list, get, set), `graphics` (colors, fonts, line_styles, clippings, blinkings, frequencies),
 `history` (list, goto, а также `undo`, `redo`, псевдоним `goto`), `help` (hello, help, describe),
 `screenshot`. Команда без аргументов отвечает своим описанием вместо ошибки.
 
@@ -204,7 +221,22 @@ screenshot{}                                      -- снимок показан
 undo()
 ```
 
-Команда `widget.get` читает виджет. Группа `widgets` объединяет только `widgets.list` и `widgets.tree`.
+Команда `widget.get` читает виджет. Группа `widgets` объединяет `widgets.list`, `widgets.tree` и `widgets.at_point`.
+
+**Границы и щуп.** `widget.aabb` возвращает описанный прямоугольник виджета вместе с потомками в
+координатах слоя: `x`, `y`, `width`, `height`, `x2`, `y2`. Графический примитив ограничен своими
+точками. Виджет без рамки и без детей не занимает места: `empty=true`. Текст шире рамки в границы не
+входит.
+
+`widgets.at_point{x, y}` — щуп: он перечисляет виджеты, чьи границы накрывают точку, от самого
+глубокого до корня. У свободной точки ответ называет ближайший виджет в `nearest`. Так раскладка
+проверяет себя: рамки корня попарно не пересекаются, а щуп в центре виджета называет его.
+
+```lua
+local a = widget.aabb{widget=1}                 -- границы виджета 1 вместе с детьми
+local p = widgets.at_point{x=1000, y=1000}      -- какие виджеты накрывают точку
+return a.message .. " | " .. p.message
+```
 
 ### 2. История
 

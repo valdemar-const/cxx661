@@ -29,11 +29,13 @@ fn main() {
         std::process::exit(1);
     }
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
-    // the sample sits at the root of the toolkit; the build tree puts the
-    // programs two or three levels below it (out/bin, out/<preset>/bin)
+    // the sample sits with the assets copied next to the program (assets/, see
+    // bootstrap.cmake); an older build tree keeps it at the root of the toolkit
+    // two or three levels above the programs (out/bin, out/<preset>/bin)
     if program == "cxx661-editor" && !args.iter().any(names_definition_file) {
         let bin = PathBuf::from(&dir);
         let candidates = [
+            bin.join("assets/sampleFiles/ARINC_WidgetSet1.xml"),
             bin.join("../../../sampleFiles/ARINC_WidgetSet1.xml"),
             bin.join("../../sampleFiles/ARINC_WidgetSet1.xml"),
             bin.join("../sampleFiles/ARINC_WidgetSet1.xml"),

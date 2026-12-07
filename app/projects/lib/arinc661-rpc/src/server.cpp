@@ -114,6 +114,7 @@ public:
         tcp::socket socket;
         asio::steady_timer timer;
         std::string buffer;
+        std::string response; // owned by the session while async_write is in flight
         bool timedOut{false};
 
         void cancelSocket()
@@ -167,7 +168,10 @@ public:
             session->timer.cancel(); // the answer is on its way: the deadline is off
         } catch (const std::exception&) {
         }
-        asio::async_write(session->socket, asio::buffer(response), [session](const boost::system::error_code&, std::size_t) {
+        // async_write must not look at the caller's string: it is a temporary at
+        // most call sites, and the operation outlives this function.
+        session->response = response;
+        asio::async_write(session->socket, asio::buffer(session->response), [session](const boost::system::error_code&, std::size_t) {
             boost::system::error_code ignored;
             session->socket.shutdown(tcp::socket::shutdown_both, ignored);
             session->socket.close(ignored);

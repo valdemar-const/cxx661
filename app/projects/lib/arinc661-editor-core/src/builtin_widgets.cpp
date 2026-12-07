@@ -126,6 +126,112 @@ void registerWidgetCommands(CommandRegistry& registry)
                      return r;
                  });
 
+    registry.add({"widget.aabb", "widgets", "Границы виджета",
+                  "Прямоугольник (AABB) виджета вместе с потомками в координатах слоя, 1/100 мм: x, y — левый верхний угол, "
+                  "width, height — размеры. Графический примитив занимает место между своими точками. Виджет с рамкой занимает "
+                  "рамку и размер, которые берёт отрисовщик. Виджет без рамки и без детей (коннектор, масштабирование данных) "
+                  "не занимает места: empty=true. Текст шире рамки и легенда числового поля в границы не входят.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"widget", ParamType::Any, true, "идентификатор или имя виджета", {}, "widgets.tree{}", ""},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("layer", kInteger, "слой"), key("id", kInteger, "идентификатор"), key("name", kString, "имя"),
+                   key("type", kString, "тип ARINC 661"), key("parent", kInteger, "id контейнера (нет ключа: корень слоя)", true),
+                   key("x", kInteger, "левый край, 1/100 мм"), key("y", kInteger, "верхний край, 1/100 мм"),
+                   key("width", kInteger, "ширина"), key("height", kInteger, "высота"),
+                   key("x2", kInteger, "правый край"), key("y2", kInteger, "нижний край"),
+                   key("own", kObject, "рамка самого виджета без детей: {x, y, width, height, x2, y2, empty}"),
+                   key("empty", kBoolean, "виджет не занимает места"), key("inside_layer", kBoolean, "границы лежат внутри слоя"),
+                   key("children", kInteger, "число потомков (дети, внуки ...)")},
+                  "widget.aabb{widget=1}", false, {"widgets.at_point", "widget.move"}},
+                 [](EditorSession& session, const Value& args) {
+                     CommandResult failure;
+                     Document* doc = documentOf(session, args, &failure);
+                     if (doc == nullptr) return failure;
+                     Layer* layer = layerOf(session, *doc, args, &failure);
+                     if (layer == nullptr) return failure;
+                     Widget* widget = widgetOf(*layer, args, &failure);
+                     if (widget == nullptr) return failure;
+                     return aabbResult(session.catalog(), *layer, *widget);
+                 });
+
+    registry.add({"widgets.at_point", "widgets", "Виджеты в точке",
+                  "Щуп слоя: виджеты, чьи границы (widget.aabb, с потомками) накрывают точку x, y слоя, — от самого глубокого до корня. "
+                  "Пустой список означает, что точка свободна; тогда nearest называет ближайший виджет и расстояние до его границ.",
+                  {{"layer", ParamType::Integer, false, "слой", {}, "layers.list()", "показанный слой"},
+                   {"x", ParamType::Integer, true, "X точки, 1/100 мм", {}, "", "1000"},
+                   {"y", ParamType::Integer, true, "Y точки, 1/100 мм", {}, "", "1000"},
+                   {"document", ParamType::String, false, "имя DF (по умолчанию текущий)", {}, "df.list()", ""}},
+                  {key("layer", kInteger, "идентификатор слоя"), key("x", kInteger, "X точки"), key("y", kInteger, "Y точки"),
+                   key("widgets", kArray, "виджеты в точке, от глубокого к корню: [{id, name, type, parent, depth, x, y, width, height, x2, y2}]"),
+                   key("nearest", kObject, "у свободной точки: {id, name, type, distance} — ближайший виджет и расстояние до его границ", true)},
+                  "widgets.at_point{x=1000, y=1000}", false, {"widget.aabb", "widget.get"}},
+                 [](EditorSession& session, const Value& args) {
+                     CommandResult failure;
+                     Document* doc = documentOf(session, args, &failure);
+                     if (doc == nullptr) return failure;
+                     Layer* layer = layerOf(session, *doc, args, &failure);
+                     if (layer == nullptr) return failure;
+                     const std::int64_t px = intOr(args, "x", 0);
+                     const std::int64_t py = intOr(args, "y", 0);
+                     struct Hit {
+                         const Widget* widget;
+                         Bounds box;
+                         std::int64_t depth;
+                     };
+                     std::vector<Hit> hits;
+                     const Widget* nearest = nullptr;
+                     double best = 0.0;
+                     layer->walkWidgets([&](const Widget& w) {
+                         const Bounds box = widgetBounds(session.catalog(), w);
+                         if (box.empty) return true;
+                         if (box.contains(px, py)) hits.push_back({&w, box, depthOf(w)});
+                         const double distance = box.distance(px, py);
+                         if (nearest == nullptr || distance < best) {
+                             nearest = &w;
+                             best = distance;
+                         }
+                         return true;
+                     });
+                     std::stable_sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.depth > b.depth; });
+                     const std::string point = "(" + std::to_string(px) + ", " + std::to_string(py) + ")";
+                     JsonArray out;
+                     std::string names;
+                     for (std::size_t i = 0; i < hits.size(); ++i) {
+                         const Hit& hit = hits[i];
+                         out.push_back(object({{"id", hit.widget->id},
+                                               {"name", hit.widget->name},
+                                               {"type", hit.widget->type},
+                                               {"parent", hit.widget->parent != nullptr ? json(hit.widget->parent->id) : json(nullptr)},
+                                               {"depth", hit.depth},
+                                               {"x", hit.box.x},
+                                               {"y", hit.box.y},
+                                               {"width", hit.box.w},
+                                               {"height", hit.box.h},
+                                               {"x2", hit.box.right()},
+                                               {"y2", hit.box.bottom()}}));
+                         if (i < 6) names += (i > 0 ? ", " : "") + hit.widget->name;
+                     }
+                     if (hits.size() > 6) names += " …";
+                     const std::int64_t rounded = static_cast<std::int64_t>(std::round(best));
+                     CommandResult r = CommandResult::success(object({{"layer", layer->id}, {"x", px}, {"y", py}, {"widgets", out}}),
+                                                               hits.empty() ? "точка " + point + " свободна"
+                                                                            : "в точке " + point + " виджетов: " + std::to_string(hits.size()) + " — " + names);
+                     if (hits.empty() && nearest != nullptr) {
+                         // CommandResult::success copies its value: the key goes to the copy
+                         r.value["nearest"] = object({{"id", nearest->id}, {"name", nearest->name}, {"type", nearest->type}, {"distance", rounded}});
+                         r.message += "; ближайший виджет " + std::to_string(nearest->id) + " (" + nearest->name + "): " + std::to_string(rounded);
+                         r.next.push_back({"widget.aabb{widget=" + std::to_string(nearest->id) + "}", "границы ближайшего виджета"});
+                     } else if (!hits.empty()) {
+                         r.next.push_back({"widget.aabb{widget=" + std::to_string(hits.front().widget->id) + "}", "границы самого глубокого виджета"});
+                         r.next.push_back({"widget.get{widget=" + std::to_string(hits.front().widget->id) + "}", "параметры виджета"});
+                     }
+                     if (px < 0 || py < 0 || px > layer->width || py > layer->height) {
+                         r.warn("x", "точка " + point + " лежит вне слоя " + std::to_string(layer->width) + " × " + std::to_string(layer->height),
+                                "0 … " + std::to_string(layer->width - 1));
+                     }
+                     return r;
+                 });
+
     registry.add({"widget.add", "widgets", "Добавить виджет",
                   "Виджет типа type в показанный слой (или в контейнер parent) перед/после виджета before/after либо в конец списка. "
                   "Идентификатор — первый свободный (или id), имя — от типа (pushButton, pushButton_1 ...) или name. Позиция x, y "
